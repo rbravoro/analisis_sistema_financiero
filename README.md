@@ -29,3 +29,18 @@ SBS_UNIT_MULTIPLIER=1000
 npm install
 npm run dev
 ```
+
+## Despliegue en Cloudflare Workers (`@opennextjs/cloudflare`)
+1. En **Cloudflare Dashboard → Workers & Pages → Create → Continue with GitHub**, conecta este repositorio (`main`).
+2. Configura:
+   - **Build command**: `npx opennextjs-cloudflare build`
+   - **Deploy command**: `npx opennextjs-cloudflare deploy`
+3. En **Settings → Variables and Secrets** del Worker (Runtime), agrega:
+   - `SUPABASE_URL` (Text)
+   - `SUPABASE_KEY` (**Secret / Encrypt**)
+   - `SBS_UNIT_MULTIPLIER` = `1000` (Text)
+4. También puedes probar o desplegar desde CLI:
+   ```bash
+   npm run preview:cf   # Vista previa local en el runtime de Cloudflare Workers
+   npm run deploy:cf    # Build + despliegue directo con Wrangler
+   ```

@@ -3,8 +3,10 @@
 /.pnp
 .pnp.*
 
-# next.js
+# next.js / cloudflare opennext
 /.next/
+/.open-next/
+/.wrangler/
 /out/
 
 # production
@@ -22,6 +24,7 @@ yarn-error.log*
 # local env files (never commit secrets!)
 .env
 .env*.local
+.dev.vars
 !.env.example
 
 # vercel
