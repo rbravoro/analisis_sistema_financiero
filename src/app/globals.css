@@ -1,0 +1,273 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ==========================================================================
+   Formato Dashboard CLA — Design Tokens & Component Primitives
+   Referencia oficial: https://reportes.losandes.pe/ (Plataforma de Datos Los Andes)
+   ========================================================================== */
+
+:root {
+  --cla-navy: #003462;
+  --cla-navy-hover: #00274D;
+  --cla-navy-btn: #003B73;
+  --cla-navy-btn-hover: #0B5ED7;
+  --cla-cyan: #00C8FF;
+  --cla-cyan-bar: #00CBFF;
+  --cla-cyan-logo: #3ABFF0;
+  --cla-magenta: #FA1C71;
+  --cla-blue: #3498DB;
+  --cla-green: #0E9F6E;
+  --cla-green-hover: #0B7D55;
+  --cla-amber: #D97706;
+  --cla-amber-dark: #B45309;
+
+  --cla-gradient-header: linear-gradient(135deg, #003462 0%, #003B73 55%, #00C8FF 100%);
+  --cla-gradient-vertical: linear-gradient(180deg, #003462 0%, #00C8FF 100%);
+  --cla-gradient-accent-line: linear-gradient(90deg, #003462 0%, #00C8FF 70%, #FA1C71 100%);
+
+  --cla-bg: #F5F8FE;
+  --cla-bg-alt: #F8F9FA;
+  --cla-surface: #FFFFFF;
+  --cla-surface-hover: #F0F6FF;
+  --cla-border: #DFE7EF;
+  --cla-border-strong: #CBD5E1;
+
+  --cla-text: #1E293B;
+  --cla-text-heading: #003462;
+  --cla-text-secondary: #495057;
+  --cla-text-muted: #6C757D;
+
+  --cla-table-head-bg: #3498DB;
+  --cla-table-head-text: #FFFFFF;
+  --cla-table-stripe: #F8FAFC;
+  --cla-table-total-bg: #EFF6FF;
+
+  --cla-success-bg: rgba(14, 159, 110, 0.12);
+  --cla-success-text: #0B7D55;
+  --cla-danger-bg: rgba(250, 28, 113, 0.12);
+  --cla-danger-text: #C81058;
+  --cla-warning-bg: rgba(217, 119, 6, 0.13);
+  --cla-warning-text: #B45309;
+  --cla-info-bg: rgba(0, 200, 255, 0.14);
+  --cla-info-text: #003462;
+
+  --cla-chart-1: #003462;
+  --cla-chart-2: #00C8FF;
+  --cla-chart-3: #FA1C71;
+  --cla-chart-4: #3498DB;
+  --cla-chart-5: #0E9F6E;
+  --cla-chart-6: #D97706;
+  --cla-chart-grid: #E2E8F0;
+  --cla-chart-axis: #64748B;
+
+  --cla-radius-sm: 6px;
+  --cla-radius-md: 12px;
+  --cla-radius-lg: 16px;
+  --cla-shadow-sm: 0 1px 2px rgba(0, 52, 98, 0.06);
+  --cla-shadow-md: 0 4px 16px -2px rgba(0, 52, 98, 0.08), 0 2px 6px -2px rgba(0, 52, 98, 0.04);
+  --cla-shadow-lg: 0 12px 28px -6px rgba(0, 52, 98, 0.14);
+}
+
+.dark {
+  --cla-bg: #0F172A;
+  --cla-bg-alt: #162235;
+  --cla-surface: #16243A;
+  --cla-surface-hover: #1E3A5F;
+  --cla-border: #253B59;
+  --cla-border-strong: #3498DB;
+
+  --cla-text: #F1F5F9;
+  --cla-text-heading: #E0F2FE;
+  --cla-text-secondary: #CBD5E1;
+  --cla-text-muted: #94A3B8;
+
+  --cla-table-head-bg: #1E3A5F;
+  --cla-table-head-text: #F8FAFC;
+  --cla-table-stripe: rgba(30, 58, 95, 0.28);
+  --cla-table-total-bg: rgba(52, 152, 219, 0.16);
+
+  --cla-success-bg: rgba(14, 159, 110, 0.22);
+  --cla-success-text: #6EE7B7;
+  --cla-danger-bg: rgba(250, 28, 113, 0.22);
+  --cla-danger-text: #FDA4AF;
+  --cla-warning-bg: rgba(217, 119, 6, 0.22);
+  --cla-warning-text: #FCD34D;
+  --cla-info-bg: rgba(0, 200, 255, 0.18);
+  --cla-info-text: #7DD3FC;
+
+  --cla-chart-1: #38BDF8;
+  --cla-chart-2: #00C8FF;
+  --cla-chart-3: #FA1C71;
+  --cla-chart-4: #60A5FA;
+  --cla-chart-5: #34D399;
+  --cla-chart-6: #FBBF24;
+  --cla-chart-grid: rgba(148, 163, 184, 0.16);
+  --cla-chart-axis: #94A3B8;
+
+  --cla-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --cla-shadow-md: 0 6px 20px -4px rgba(0, 0, 0, 0.45);
+  --cla-shadow-lg: 0 14px 32px -6px rgba(0, 0, 0, 0.55);
+}
+
+html,
+body {
+  background-color: var(--cla-bg);
+  color: var(--cla-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.cla-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.cla-header {
+  background: var(--cla-gradient-header);
+  color: #ffffff;
+  box-shadow: var(--cla-shadow-md);
+}
+
+.cla-card {
+  background-color: var(--cla-surface);
+  border: 1px solid var(--cla-border);
+  border-radius: var(--cla-radius-md);
+  box-shadow: var(--cla-shadow-md);
+}
+
+.cla-kpi-card {
+  background-color: var(--cla-surface);
+  border: 1px solid var(--cla-border);
+  border-top: 3px solid var(--cla-navy);
+  border-radius: var(--cla-radius-md);
+  box-shadow: var(--cla-shadow-sm);
+  transition: transform 150ms ease, box-shadow 150ms ease;
+}
+
+.dark .cla-kpi-card {
+  border-top-color: var(--cla-cyan);
+}
+
+.cla-kpi-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--cla-shadow-md);
+}
+
+.cla-kpi-card-accent {
+  border-top-color: var(--cla-magenta) !important;
+}
+
+.cla-kpi-card-cyan {
+  border-top-color: var(--cla-cyan) !important;
+}
+
+.cla-kpi-card-green {
+  border-top-color: var(--cla-green) !important;
+}
+
+.cla-btn-primary {
+  background-color: var(--cla-navy-btn);
+  color: #ffffff;
+  border-radius: var(--cla-radius-sm);
+  font-weight: 600;
+  transition: background-color 150ms ease;
+}
+
+.cla-btn-primary:hover {
+  background-color: var(--cla-navy-btn-hover);
+}
+
+.cla-btn-success {
+  background-color: var(--cla-green);
+  color: #ffffff;
+  border-radius: var(--cla-radius-sm);
+  font-weight: 600;
+  transition: background-color 150ms ease;
+}
+
+.cla-btn-success:hover {
+  background-color: var(--cla-green-hover);
+}
+
+.cla-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.cla-badge-success {
+  background: var(--cla-success-bg);
+  color: var(--cla-success-text);
+}
+
+.cla-badge-danger {
+  background: var(--cla-danger-bg);
+  color: var(--cla-danger-text);
+}
+
+.cla-badge-warning {
+  background: var(--cla-warning-bg);
+  color: var(--cla-warning-text);
+}
+
+.cla-badge-info {
+  background: var(--cla-info-bg);
+  color: var(--cla-info-text);
+}
+
+.cla-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.cla-table thead th {
+  background-color: var(--cla-table-head-bg);
+  color: var(--cla-table-head-text);
+  font-weight: 600;
+  padding: 0.65rem 0.75rem;
+  text-align: left;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.cla-table tbody td {
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--cla-border);
+  color: var(--cla-text);
+}
+
+.cla-table tbody tr:nth-child(even) {
+  background-color: var(--cla-table-stripe);
+}
+
+.cla-table tbody tr:hover {
+  background-color: var(--cla-surface-hover);
+}
+
+.cla-table tfoot td {
+  background-color: var(--cla-table-total-bg);
+  font-weight: 700;
+  padding: 0.65rem 0.75rem;
+  color: var(--cla-text-heading);
+  border-top: 2px solid var(--cla-border-strong);
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--cla-border-strong);
+  border-radius: 999px;
+}
