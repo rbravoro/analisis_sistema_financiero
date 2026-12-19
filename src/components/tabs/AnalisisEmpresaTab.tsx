@@ -8,6 +8,7 @@ import {
   Building2,
   Eye,
   EyeOff,
+  GitBranch,
   Loader2,
   MapPin,
   TrendingDown,
@@ -37,6 +38,7 @@ import {
   ComputedDashboardData,
   computeCompanyTimeSeries,
   computeEmpresaMarketMetrics,
+  computeSameOfficeSummary,
   EmpresaMarketComputedRow,
   MarketQuadrant,
 } from '@/lib/analytics';
@@ -62,14 +64,18 @@ import {
 } from '@/lib/format';
 import { KpiCard } from '@/components/KpiCard';
 import { ExecutiveTable, TableColumn } from '@/components/ExecutiveTable';
+import { ClaChartTooltip } from '@/components/ClaChartTooltip';
 
 interface AnalisisEmpresaTabProps {
   catalog: SbsCatalog;
   activeRows: SbsEntidadPeriodoRow[];
+  activeEntityNames: Set<string>;
   data: ComputedDashboardData;
   filters: DashboardFilters;
   isDark: boolean;
+  sidebarHidden?: boolean;
   onSelectEmpresa: (empresa: string) => void;
+  onNavigateGeo?: (departamento: string) => void;
 }
 
 const QUADRANT_META: Record<
@@ -116,10 +122,13 @@ const QUADRANT_META: Record<
 export function AnalisisEmpresaTab({
   catalog,
   activeRows,
+  activeEntityNames,
   data,
   filters,
   isDark,
+  sidebarHidden = false,
   onSelectEmpresa,
+  onNavigateGeo,
 }: AnalisisEmpresaTabProps) {
   const [metric, setMetric] = useState<AnalysisMetric>('creditos');
   const [growthBase, setGrowthBase] = useState<GrowthBase>('ytd');
@@ -137,6 +146,7 @@ export function AnalisisEmpresaTab({
 
   const cacheKey = `${filters.entidadFoco}|${filters.periodoKey}|${nivel}|${filters.departamento}`;
   const activePayload = marketsCache[cacheKey] ?? null;
+  const themeKey = isDark ? 'dark' : 'light';
 
   useEffect(() => {
     if (marketsCache[cacheKey]) {
@@ -180,14 +190,18 @@ export function AnalisisEmpresaTab({
   }, [cacheKey, filters.entidadFoco, filters.periodoKey, filters.departamento, nivel, marketsCache]);
 
   const empresasGrouped = useMemo(() => {
-    const groups = new Map<string, string[]>();
+    const groups = new Map<string, { empresa: string; active: boolean; lastPk?: number }[]>();
     for (const item of catalog.empresas) {
       const list = groups.get(item.tipo_institucion) ?? [];
-      list.push(item.empresa);
+      list.push({
+        empresa: item.empresa,
+        active: activeEntityNames.has(item.empresa),
+        lastPk: item.last_periodo_key,
+      });
       groups.set(item.tipo_institucion, list);
     }
     return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0], 'es'));
-  }, [catalog.empresas]);
+  }, [catalog.empresas, activeEntityNames]);
 
   const companyTimeSeries = useMemo(
     () =>
@@ -210,13 +224,43 @@ export function AnalisisEmpresaTab({
     });
   }, [activePayload, metric, filters.moneda, reference, growthBase]);
 
+  // Same-Office decomposition summary (Mismas Oficinas vs Aperturas vs Cierres)
+  const sameOfficeSummary = useMemo(() => {
+    const rawDecomp = growthBase === 'ytd' ? activePayload?.sameOffice?.ytd : activePayload?.sameOffice?.yoy;
+    return computeSameOfficeSummary(rawDecomp, metric, filters.moneda);
+  }, [activePayload, growthBase, metric, filters.moneda]);
+
+  const sameOfficeBridgeData = useMemo(() => {
+    if (!sameOfficeSummary) return [];
+    return [
+      {
+        label: `Mismas ofic. (${sameOfficeSummary.sameOfficesCount})`,
+        delta: sameOfficeSummary.sameDelta,
+        fill: sameOfficeSummary.sameDelta >= 0 ? '#0E9F6E' : '#FA1C71',
+      },
+      {
+        label: `Aperturas (+${sameOfficeSummary.newOfficesCount})`,
+        delta: sameOfficeSummary.newImpact,
+        fill: '#00C8FF',
+      },
+      {
+        label: `Cierres (−${sameOfficeSummary.closedOfficesCount})`,
+        delta: sameOfficeSummary.closedImpact,
+        fill: '#D97706',
+      },
+      {
+        label: 'Variación Total',
+        delta: sameOfficeSummary.totalDelta,
+        fill: isDark ? '#38BDF8' : '#003462',
+      },
+    ];
+  }, [sameOfficeSummary, isDark]);
+
   const { focusKpis } = data;
   const ytdTag = `vs ${data.ytdBaseLabel}`;
   const baseTag = growthBase === 'ytd' ? ytdTag : 'YoY 12M';
   const baseShortLabel =
-    growthBase === 'ytd'
-      ? data.ytdBaseLabel
-      : formatPeriodoShort(data.prevYearKey);
+    growthBase === 'ytd' ? data.ytdBaseLabel : formatPeriodoShort(data.prevYearKey);
   const metricLabel = metric === 'creditos' ? 'Créditos Directos' : 'Depósitos Totales';
   const referenceLabel =
     reference === 'sistema' ? 'Sistema Total' : `Segmento (${focusKpis.tipo_institucion})`;
@@ -246,7 +290,6 @@ export function AnalisisEmpresaTab({
           };
   const nivelLabel = nivelMeta.singular;
 
-  // Top growth & contraction markets
   const topGrowthMarkets = useMemo(() => {
     if (rankBy === 'delta') {
       return marketRows
@@ -273,7 +316,6 @@ export function AnalisisEmpresaTab({
       .slice(0, 10);
   }, [marketRows, rankBy]);
 
-  // Scatter plot points & outlier diagnostics
   const { scatterPoints, hiddenOutliers, newEntryCount, xDomain, yDomain, diagSegment } = useMemo(() => {
     const comparable = marketRows.filter(
       (r) => r.empresaGrowthPct !== null && r.mercadoGrowthPct !== null
@@ -285,7 +327,6 @@ export function AnalisisEmpresaTab({
     const outliers = comparable.filter((r) => r.isOutlier);
     const visibleRaw = excludeOutliers ? comparable.filter((r) => !r.isOutlier) : comparable;
 
-    // Identify top 8 by current balance for clean direct labels
     const topLabelKeys = new Set(
       [...visibleRaw]
         .sort((a, b) => b.empresaActual - a.empresaActual)
@@ -351,7 +392,6 @@ export function AnalisisEmpresaTab({
     };
   }, [marketRows, excludeOutliers]);
 
-  // Quadrant summary counts & portfolio totals
   const quadrantSummary = useMemo(() => {
     const order: MarketQuadrant[] = ['outperform', 'lagging', 'defensive', 'alert'];
     const totalEmpActual = marketRows.reduce((s, r) => s + r.empresaActual, 0);
@@ -390,13 +430,6 @@ export function AnalisisEmpresaTab({
   const palette = isDark ? CLA_CHART_COLORS.dark : CLA_CHART_COLORS.light;
   const gridColor = isDark ? 'rgba(148,163,184,0.16)' : '#E2E8F0';
   const axisColor = isDark ? '#94A3B8' : '#64748B';
-  const tooltipStyle = {
-    backgroundColor: isDark ? '#0F172A' : '#003462',
-    border: '1px solid #00C8FF',
-    borderRadius: 8,
-    color: '#FFFFFF',
-    fontSize: 12,
-  };
 
   const tableColumns: TableColumn<EmpresaMarketComputedRow>[] = [
     {
@@ -404,7 +437,7 @@ export function AnalisisEmpresaTab({
       label: nivelLabel,
       sortValue: (r) => r.label,
       render: (r) => (
-        <div>
+        <div className="min-w-[140px]">
           <div className="font-semibold text-[var(--cla-text-heading)] flex items-center gap-1.5">
             <MapPin className="w-3.5 h-3.5 text-[var(--cla-blue)] shrink-0" />
             <span>{r.label}</span>
@@ -438,6 +471,7 @@ export function AnalisisEmpresaTab({
       key: 'empresaBase',
       label: `Base (${baseShortLabel})`,
       align: 'right',
+      optional: true,
       sortValue: (r) => r.empresaBase,
       render: (r) => (
         <span className="text-[var(--cla-text-secondary)]">
@@ -497,6 +531,7 @@ export function AnalisisEmpresaTab({
       key: 'mercadoGrowthPct',
       label: `Mercado ${baseTag}`,
       align: 'right',
+      optional: true,
       sortValue: (r) => r.mercadoGrowthPct,
       render: (r) =>
         r.mercadoGrowthPct === null ? (
@@ -556,6 +591,7 @@ export function AnalisisEmpresaTab({
       key: 'oficinasActual',
       label: 'Ofic.',
       align: 'right',
+      optional: true,
       sortValue: (r) => r.oficinasActual,
       render: (r) => formatInt(r.oficinasActual),
       csvValue: (r) => r.oficinasActual,
@@ -574,7 +610,6 @@ export function AnalisisEmpresaTab({
     },
   ];
 
-  // Primary & secondary KPI values according to metric selector
   const primaryVal = metric === 'creditos' ? focusKpis.creditos : focusKpis.depositos;
   const primaryYoy = metric === 'creditos' ? focusKpis.creditosYoy : focusKpis.depositosYoy;
   const primaryYtd = metric === 'creditos' ? focusKpis.creditosYtd : focusKpis.depositosYtd;
@@ -586,6 +621,10 @@ export function AnalisisEmpresaTab({
   const secondaryYoy = metric === 'creditos' ? focusKpis.depositosYoy : focusKpis.creditosYoy;
   const secondaryYtd = metric === 'creditos' ? focusKpis.depositosYtd : focusKpis.creditosYtd;
   const secondaryMom = metric === 'creditos' ? focusKpis.depositosMom : focusKpis.creditosMom;
+
+  const kpiGridClass = sidebarHidden
+    ? 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4'
+    : 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 gap-4';
 
   return (
     <div className="space-y-5">
@@ -607,9 +646,12 @@ export function AnalisisEmpresaTab({
             >
               {empresasGrouped.map(([tipo, empresas]) => (
                 <optgroup key={tipo} label={tipo}>
-                  {empresas.map((emp) => (
-                    <option key={`${tipo}-${emp}`} value={emp}>
-                      {emp}
+                  {empresas.map((item) => (
+                    <option key={`${tipo}-${item.empresa}`} value={item.empresa}>
+                      {item.empresa}
+                      {!item.active && item.lastPk
+                        ? ` (Inactiva · últ. ${formatPeriodoShort(item.lastPk)})`
+                        : ''}
                     </option>
                   ))}
                 </optgroup>
@@ -627,7 +669,7 @@ export function AnalisisEmpresaTab({
               <button
                 type="button"
                 onClick={() => setMetric('creditos')}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                   metric === 'creditos'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -638,7 +680,7 @@ export function AnalisisEmpresaTab({
               <button
                 type="button"
                 onClick={() => setMetric('depositos')}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                   metric === 'depositos'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -653,7 +695,7 @@ export function AnalisisEmpresaTab({
               <button
                 type="button"
                 onClick={() => setGrowthBase('ytd')}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                   growthBase === 'ytd'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -664,7 +706,7 @@ export function AnalisisEmpresaTab({
               <button
                 type="button"
                 onClick={() => setGrowthBase('yoy')}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                   growthBase === 'yoy'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -692,7 +734,7 @@ export function AnalisisEmpresaTab({
                   key={opt.id}
                   type="button"
                   onClick={() => setNivel(opt.id)}
-                  className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                  className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                     nivel === opt.id
                       ? 'bg-[var(--cla-navy-btn)] text-white'
                       : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -710,7 +752,7 @@ export function AnalisisEmpresaTab({
               <button
                 type="button"
                 onClick={() => setReference('sistema')}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                   reference === 'sistema'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -721,7 +763,7 @@ export function AnalisisEmpresaTab({
               <button
                 type="button"
                 onClick={() => setReference('segmento')}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                   reference === 'segmento'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -736,7 +778,7 @@ export function AnalisisEmpresaTab({
       </div>
 
       {/* Row 1: 5 Executive KPI Cards for Selected Company */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+      <div className={kpiGridClass}>
         <KpiCard
           label={`${metricLabel} · ${focusKpis.empresa}`}
           value={focusKpis.present ? formatPEN(primaryVal, { compact: true }) : 'Sin datos'}
@@ -749,6 +791,15 @@ export function AnalisisEmpresaTab({
           ytdPct={focusKpis.present ? primaryYtd : null}
           ytdLabel={ytdTag}
           momPct={focusKpis.present ? primaryMom : null}
+          extraPill={
+            metric === 'creditos' && focusKpis.creditosMomentumPp !== null
+              ? {
+                  text: `Mom. 3M ${formatPP(focusKpis.creditosMomentumPp, 1)}`,
+                  className:
+                    focusKpis.creditosMomentumPp >= 0 ? 'cla-badge-success' : 'cla-badge-warning',
+                }
+              : undefined
+          }
           accent="magenta"
           badgeTag="Principal"
         />
@@ -756,7 +807,7 @@ export function AnalisisEmpresaTab({
         <KpiCard
           label={secondaryLabel}
           value={focusKpis.present ? formatPEN(secondaryVal, { compact: true }) : 'Sin datos'}
-          sublabel={`Ratio LDR (Créd/Dep): ${formatPercent(focusKpis.ldr, 1)}`}
+          sublabel={`LDR: ${formatPercent(focusKpis.ldr, 1)} · CASA: ${formatPercent(focusKpis.casaPct, 1)}`}
           yoyPct={focusKpis.present ? secondaryYoy : null}
           ytdPct={focusKpis.present ? secondaryYtd : null}
           ytdLabel={ytdTag}
@@ -829,9 +880,9 @@ export function AnalisisEmpresaTab({
         />
 
         <KpiCard
-          label="Red Operativa y Cobertura"
+          label="Red Operativa y Saldo / Oficina"
           value={`${formatInt(focusKpis.oficinas)} ofic.`}
-          sublabel={`${activeMarketsCount} ${nivelMeta.activos} · ${formatPEN(
+          sublabel={`${activeMarketsCount} ${nivelMeta.activos} · Saldo prom: ${formatPEN(
             metric === 'creditos' ? focusKpis.creditosPorOficina : focusKpis.depositosPorOficina,
             { compact: true }
           )}/of.`}
@@ -862,7 +913,7 @@ export function AnalisisEmpresaTab({
               <button
                 type="button"
                 onClick={() => setEvoMode('saldos')}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                   evoMode === 'saldos'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -873,7 +924,7 @@ export function AnalisisEmpresaTab({
               <button
                 type="button"
                 onClick={() => setEvoMode('crecimiento')}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                   evoMode === 'crecimiento'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -887,13 +938,17 @@ export function AnalisisEmpresaTab({
           <div className="h-[290px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               {evoMode === 'saldos' ? (
-                <AreaChart data={companyTimeSeries} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+                <AreaChart
+                  key={`emp-saldos-${themeKey}`}
+                  data={companyTimeSeries}
+                  margin={{ top: 8, right: 12, left: 4, bottom: 0 }}
+                >
                   <defs>
-                    <linearGradient id="empCredGrad" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id={`empCredGrad-${themeKey}`} x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#FA1C71" stopOpacity={0.3} />
                       <stop offset="95%" stopColor="#FA1C71" stopOpacity={0.03} />
                     </linearGradient>
-                    <linearGradient id="empDepGrad" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id={`empDepGrad-${themeKey}`} x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#00C8FF" stopOpacity={0.28} />
                       <stop offset="95%" stopColor="#00C8FF" stopOpacity={0.02} />
                     </linearGradient>
@@ -908,11 +963,15 @@ export function AnalisisEmpresaTab({
                     width={72}
                   />
                   <Tooltip
-                    contentStyle={tooltipStyle}
-                    formatter={(value: unknown, name: string) => [
-                      formatPEN(Number(value), { compact: true }),
-                      name,
-                    ]}
+                    content={(props) => (
+                      <ClaChartTooltip
+                        active={props.active}
+                        payload={props.payload as never}
+                        label={props.label}
+                        isDark={isDark}
+                        valueFormatter={(v) => formatPEN(v, { compact: true })}
+                      />
+                    )}
                   />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   <Area
@@ -921,7 +980,8 @@ export function AnalisisEmpresaTab({
                     name="Créditos Directos"
                     stroke="#FA1C71"
                     strokeWidth={2.5}
-                    fill="url(#empCredGrad)"
+                    fill={`url(#empCredGrad-${themeKey})`}
+                    isAnimationActive={false}
                   />
                   <Area
                     type="monotone"
@@ -929,11 +989,16 @@ export function AnalisisEmpresaTab({
                     name="Depósitos Totales"
                     stroke="#00C8FF"
                     strokeWidth={2.5}
-                    fill="url(#empDepGrad)"
+                    fill={`url(#empDepGrad-${themeKey})`}
+                    isAnimationActive={false}
                   />
                 </AreaChart>
               ) : (
-                <LineChart data={companyTimeSeries} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+                <LineChart
+                  key={`emp-crec-${themeKey}`}
+                  data={companyTimeSeries}
+                  margin={{ top: 8, right: 12, left: 4, bottom: 0 }}
+                >
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                   <XAxis dataKey="label" tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} />
                   <YAxis
@@ -945,11 +1010,15 @@ export function AnalisisEmpresaTab({
                   />
                   <ReferenceLine y={0} stroke={axisColor} strokeDasharray="3 3" />
                   <Tooltip
-                    contentStyle={tooltipStyle}
-                    formatter={(value: unknown, name: string) => [
-                      formatPercent(Number(value), 2, true),
-                      name,
-                    ]}
+                    content={(props) => (
+                      <ClaChartTooltip
+                        active={props.active}
+                        payload={props.payload as never}
+                        label={props.label}
+                        isDark={isDark}
+                        valueFormatter={(v) => formatPercent(v, 2, true)}
+                      />
+                    )}
                   />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   <Line
@@ -960,6 +1029,7 @@ export function AnalisisEmpresaTab({
                     strokeWidth={2.8}
                     dot={{ r: 3.5 }}
                     connectNulls
+                    isAnimationActive={false}
                   />
                   <Line
                     type="monotone"
@@ -969,6 +1039,7 @@ export function AnalisisEmpresaTab({
                     strokeWidth={2.2}
                     dot={{ r: 3 }}
                     connectNulls
+                    isAnimationActive={false}
                   />
                   <Line
                     type="monotone"
@@ -979,6 +1050,7 @@ export function AnalisisEmpresaTab({
                     strokeDasharray="4 4"
                     dot={false}
                     connectNulls
+                    isAnimationActive={false}
                   />
                 </LineChart>
               )}
@@ -1004,7 +1076,7 @@ export function AnalisisEmpresaTab({
               <button
                 type="button"
                 onClick={() => setShareScope('segmento')}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                   shareScope === 'segmento'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -1015,7 +1087,7 @@ export function AnalisisEmpresaTab({
               <button
                 type="button"
                 onClick={() => setShareScope('sistema')}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                   shareScope === 'sistema'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -1028,7 +1100,11 @@ export function AnalisisEmpresaTab({
 
           <div className="h-[290px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={companyTimeSeries} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+              <LineChart
+                key={`emp-share-${themeKey}`}
+                data={companyTimeSeries}
+                margin={{ top: 8, right: 12, left: 4, bottom: 0 }}
+              >
                 <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                 <XAxis dataKey="label" tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} />
                 <YAxis
@@ -1043,11 +1119,15 @@ export function AnalisisEmpresaTab({
                   width={56}
                 />
                 <Tooltip
-                  contentStyle={tooltipStyle}
-                  formatter={(value: unknown, name: string) => [
-                    formatPercent(Number(value), 2),
-                    name,
-                  ]}
+                  content={(props) => (
+                    <ClaChartTooltip
+                      active={props.active}
+                      payload={props.payload as never}
+                      label={props.label}
+                      isDark={isDark}
+                      valueFormatter={(v) => formatPercent(v, 2)}
+                    />
+                  )}
                 />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Line
@@ -1058,6 +1138,7 @@ export function AnalisisEmpresaTab({
                   strokeWidth={2.8}
                   dot={{ r: 3 }}
                   connectNulls
+                  isAnimationActive={false}
                 />
                 <Line
                   type="monotone"
@@ -1067,12 +1148,142 @@ export function AnalisisEmpresaTab({
                   strokeWidth={2.4}
                   dot={{ r: 3 }}
                   connectNulls
+                  isAnimationActive={false}
                 />
               </LineChart>
             </ResponsiveContainer>
           </div>
         </div>
       </div>
+
+      {/* NEW: Same-Office Growth Decomposition (Mismas Oficinas vs Aperturas vs Cierres) */}
+      {sameOfficeSummary && sameOfficeSummary.baseTotal > 0 && (
+        <div className="cla-card p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[var(--cla-border)]">
+            <div className="flex items-start gap-2">
+              <GitBranch className="w-4 h-4 text-[var(--cla-cyan)] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
+                  Descomposición de Crecimiento: Mismas Oficinas (Same-Office) vs Red ({baseTag})
+                </h3>
+                <p className="text-xs text-[var(--cla-text-muted)]">
+                  Separa el crecimiento orgánico en agencias existentes ({sameOfficeSummary.sameOfficesCount} códigos SBS) del efecto por aperturas y cierres ({metricLabel})
+                </p>
+              </div>
+            </div>
+            <span
+              className={`cla-badge self-start shrink-0 ${
+                (sameOfficeSummary.sameGrowthPct ?? 0) >= 0 ? 'cla-badge-success' : 'cla-badge-danger'
+              }`}
+            >
+              Same-Office: {formatPercent(sameOfficeSummary.sameGrowthPct, 1, true)}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+            <div className="lg:col-span-6 grid grid-cols-2 gap-3 cla-tabular">
+              <div className="p-3 rounded-lg bg-[var(--cla-bg)] border border-[var(--cla-border)]">
+                <div className="text-[11px] text-[var(--cla-text-muted)]">
+                  Mismas Oficinas ({sameOfficeSummary.sameOfficesCount})
+                </div>
+                <div
+                  className={`text-lg font-extrabold mt-0.5 ${
+                    sameOfficeSummary.sameDelta >= 0 ? 'text-[var(--cla-green)]' : 'text-[var(--cla-magenta)]'
+                  }`}
+                >
+                  {sameOfficeSummary.sameDelta >= 0 ? '+' : ''}
+                  {formatPEN(sameOfficeSummary.sameDelta, { compact: true })}
+                </div>
+                <div className="text-[11px] text-[var(--cla-text-secondary)]">
+                  {formatPercent(sameOfficeSummary.sameGrowthPct, 1, true)} ({formatPEN(sameOfficeSummary.sameBase, { compact: true })} → {formatPEN(sameOfficeSummary.sameCur, { compact: true })})
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[var(--cla-bg)] border border-[var(--cla-border)]">
+                <div className="text-[11px] text-[var(--cla-text-muted)]">
+                  Oficinas Nuevas (+{sameOfficeSummary.newOfficesCount})
+                </div>
+                <div className="text-lg font-extrabold text-[var(--cla-blue)] mt-0.5">
+                  +{formatPEN(sameOfficeSummary.newImpact, { compact: true })}
+                </div>
+                <div className="text-[11px] text-[var(--cla-text-secondary)]">
+                  Aporte de agencias abiertas desde {baseShortLabel}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[var(--cla-bg)] border border-[var(--cla-border)]">
+                <div className="text-[11px] text-[var(--cla-text-muted)]">
+                  Oficinas Cerradas (−{sameOfficeSummary.closedOfficesCount})
+                </div>
+                <div className="text-lg font-extrabold text-[var(--cla-amber)] mt-0.5">
+                  {formatPEN(sameOfficeSummary.closedImpact, { compact: true })}
+                </div>
+                <div className="text-[11px] text-[var(--cla-text-secondary)]">
+                  Saldo en {baseShortLabel} de oficinas sin reporte actual
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[var(--cla-info-bg)] border border-[var(--cla-cyan)]/40">
+                <div className="text-[11px] font-semibold text-[var(--cla-info-text)]">
+                  Variación Total Reportada
+                </div>
+                <div className="text-lg font-extrabold text-[var(--cla-text-heading)] mt-0.5">
+                  {sameOfficeSummary.totalDelta >= 0 ? '+' : ''}
+                  {formatPEN(sameOfficeSummary.totalDelta, { compact: true })}
+                </div>
+                <div className="text-[11px] text-[var(--cla-text-secondary)]">
+                  {formatPercent(sameOfficeSummary.totalGrowthPct, 1, true)} neta ({baseTag})
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-6 h-[195px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  key={`same-ofic-${themeKey}`}
+                  data={sameOfficeBridgeData}
+                  layout="vertical"
+                  margin={{ top: 4, right: 24, left: 6, bottom: 4 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} horizontal={false} />
+                  <XAxis
+                    type="number"
+                    tickFormatter={formatAxisPEN}
+                    tick={{ fill: axisColor, fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="label"
+                    tick={{ fill: axisColor, fontSize: 11, fontWeight: 600 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={126}
+                  />
+                  <ReferenceLine x={0} stroke={axisColor} />
+                  <Tooltip
+                    content={(props) => (
+                      <ClaChartTooltip
+                        active={props.active}
+                        payload={props.payload as never}
+                        label={props.label}
+                        isDark={isDark}
+                        valueFormatter={(v) => `${v >= 0 ? '+' : ''}${formatPEN(v, { compact: true })}`}
+                      />
+                    )}
+                  />
+                  <Bar dataKey="delta" name="Impacto Δ (S/)" radius={[0, 4, 4, 0]} isAnimationActive={false}>
+                    {sameOfficeBridgeData.map((entry) => (
+                      <Cell key={entry.label} fill={entry.fill} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Loading / Error Banner for Geographic Markets */}
       {marketsError && (
@@ -1098,16 +1309,16 @@ export function AnalisisEmpresaTab({
                   Principales Mercados de Crecimiento y Contraídos ({nivelLabel} · {metricLabel})
                 </h3>
                 <p className="text-xs text-[var(--cla-text-muted)]">
-                  Variación {baseTag} ({formatPeriodoLong(data.activePeriodoKey)} vs {baseShortLabel}) · Plazas con presencia actual o en periodo base
+                  Variación {baseTag} ({formatPeriodoLong(data.activePeriodoKey)} vs {baseShortLabel}) · Haz clic en una barra para abrir Cobertura Geográfica
                 </p>
               </div>
-              <div className="inline-flex items-center gap-1.5 self-start">
+              <div className="inline-flex items-center gap-1.5 self-start shrink-0">
                 <span className="text-xs text-[var(--cla-text-muted)]">Ordenar por:</span>
                 <div className="inline-flex rounded-md border border-[var(--cla-border)] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => setRankBy('delta')}
-                    className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                    className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                       rankBy === 'delta'
                         ? 'bg-[var(--cla-navy-btn)] text-white'
                         : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -1118,7 +1329,7 @@ export function AnalisisEmpresaTab({
                   <button
                     type="button"
                     onClick={() => setRankBy('pct')}
-                    className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                    className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                       rankBy === 'pct'
                         ? 'bg-[var(--cla-navy-btn)] text-white'
                         : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -1148,9 +1359,10 @@ export function AnalisisEmpresaTab({
                   <div className="h-[290px] w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
+                        key={`top-grow-${themeKey}`}
                         data={topGrowthMarkets}
                         layout="vertical"
-                        margin={{ top: 4, right: 20, left: 6, bottom: 4 }}
+                        margin={{ top: 4, right: 64, left: 6, bottom: 4 }}
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke={gridColor} horizontal={false} />
                         <XAxis
@@ -1198,7 +1410,25 @@ export function AnalisisEmpresaTab({
                           name={rankBy === 'delta' ? 'Δ Saldo (S/)' : `Crec. ${baseTag} %`}
                           fill="#0E9F6E"
                           radius={[0, 4, 4, 0]}
-                        />
+                          cursor={onNavigateGeo ? 'pointer' : 'default'}
+                          onClick={(barData) => {
+                            if (onNavigateGeo && barData?.departamento) {
+                              onNavigateGeo(String(barData.departamento));
+                            }
+                          }}
+                          isAnimationActive={false}
+                        >
+                          <LabelList
+                            dataKey={rankBy === 'delta' ? 'empresaDelta' : 'empresaGrowthPct'}
+                            position="right"
+                            formatter={(val: unknown) =>
+                              rankBy === 'delta'
+                                ? `+${formatPEN(Number(val), { compact: true })}`
+                                : formatPercent(Number(val), 1, true)
+                            }
+                            style={{ fill: axisColor, fontSize: 10.5, fontWeight: 600 }}
+                          />
+                        </Bar>
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -1227,9 +1457,10 @@ export function AnalisisEmpresaTab({
                   <div className="h-[290px] w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
+                        key={`top-contr-${themeKey}`}
                         data={topContractedMarkets}
                         layout="vertical"
-                        margin={{ top: 4, right: 20, left: 6, bottom: 4 }}
+                        margin={{ top: 4, right: 64, left: 6, bottom: 4 }}
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke={gridColor} horizontal={false} />
                         <XAxis
@@ -1276,7 +1507,52 @@ export function AnalisisEmpresaTab({
                           name={rankBy === 'delta' ? 'Δ Saldo (S/)' : `Crec. ${baseTag} %`}
                           fill="#FA1C71"
                           radius={[4, 0, 0, 4]}
-                        />
+                          cursor={onNavigateGeo ? 'pointer' : 'default'}
+                          onClick={(barData) => {
+                            if (onNavigateGeo && barData?.departamento) {
+                              onNavigateGeo(String(barData.departamento));
+                            }
+                          }}
+                          isAnimationActive={false}
+                        >
+                          <LabelList
+                            dataKey={rankBy === 'delta' ? 'empresaDelta' : 'empresaGrowthPct'}
+                            content={(props) => {
+                              const { x, y, width, height, value } = props;
+                              if (
+                                value === undefined ||
+                                value === null ||
+                                x === undefined ||
+                                y === undefined ||
+                                width === undefined ||
+                                height === undefined
+                              ) {
+                                return null;
+                              }
+                              const nx = Number(x);
+                              const ny = Number(y);
+                              const nw = Number(width);
+                              const nh = Number(height);
+                              const zeroX = Math.max(nx, nx + nw);
+                              const text =
+                                rankBy === 'delta'
+                                  ? formatPEN(Number(value), { compact: true })
+                                  : formatPercent(Number(value), 1, true);
+                              return (
+                                <text
+                                  x={zeroX + 6}
+                                  y={ny + nh / 2 + 3.5}
+                                  textAnchor="start"
+                                  fill="#FA1C71"
+                                  fontSize={10.5}
+                                  fontWeight={700}
+                                >
+                                  {text}
+                                </text>
+                              );
+                            }}
+                          />
+                        </Bar>
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -1294,7 +1570,7 @@ export function AnalisisEmpresaTab({
                     Dispersión: Crecimiento Anual del Mercado vs {focusKpis.empresa} ({baseTag})
                   </h3>
                   <p className="text-xs text-[var(--cla-text-muted)]">
-                    Cada burbuja representa {nivelMeta.articleSingular} (tamaño = saldo actual) · Sobre la diagonal Y = X la empresa gana cuota frente a {referenceLabel}
+                    Cada burbuja representa {nivelMeta.articleSingular} (tamaño = saldo actual) · Arriba de la diagonal punteada (Y = X) gana cuota frente a {referenceLabel}
                   </p>
                 </div>
 
@@ -1307,7 +1583,7 @@ export function AnalisisEmpresaTab({
                         ? 'bg-[var(--cla-info-bg)] border-[var(--cla-cyan)] text-[var(--cla-info-text)]'
                         : 'bg-[var(--cla-bg)] border-[var(--cla-border)] text-[var(--cla-text-secondary)]'
                     }`}
-                    title="Oculta plazas con saldo menor a S/ 100K, salidas totales (-100%) o variaciones extremas mayores a ±150% para mantener una escala legible"
+                    title="Oculta plazas con saldo menor a S/ 100K, salidas totales (-100%) o variaciones extremas mayores a ±150%"
                   >
                     {excludeOutliers ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                     <span>Sin atípicos</span>
@@ -1360,7 +1636,7 @@ export function AnalisisEmpresaTab({
               ) : (
                 <div className="h-[380px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <ScatterChart margin={{ top: 22, right: 24, left: 8, bottom: 22 }}>
+                    <ScatterChart key={`emp-scat-${themeKey}`} margin={{ top: 22, right: 24, left: 8, bottom: 22 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                       <XAxis
                         type="number"
@@ -1404,13 +1680,6 @@ export function AnalisisEmpresaTab({
                           strokeDasharray="6 4"
                           strokeWidth={1.6}
                           ifOverflow="hidden"
-                          label={{
-                            value: 'Y = X (Igual al mercado)',
-                            position: 'insideTopRight',
-                            fill: isDark ? '#7DD3FC' : '#003462',
-                            fontSize: 10,
-                            fontWeight: 700,
-                          }}
                         />
                       )}
                       <Tooltip
@@ -1479,7 +1748,16 @@ export function AnalisisEmpresaTab({
                           );
                         }}
                       />
-                      <Scatter data={scatterPoints} name={`${nivelLabel}s`}>
+                      <Scatter
+                        data={scatterPoints}
+                        name={`${nivelLabel}s`}
+                        isAnimationActive={false}
+                        cursor={onNavigateGeo ? 'pointer' : 'default'}
+                        onClick={(pt) => {
+                          const dep = (pt as { departamento?: string })?.departamento;
+                          if (onNavigateGeo && dep) onNavigateGeo(dep);
+                        }}
+                      >
                         {scatterPoints.map((entry) => (
                           <Cell
                             key={entry.key}
@@ -1501,7 +1779,7 @@ export function AnalisisEmpresaTab({
                               return (
                                 <text
                                   x={numX}
-                                  y={numY - 10}
+                                  y={numY - 11}
                                   textAnchor="middle"
                                   fill={isDark ? '#F1F5F9' : '#003462'}
                                   stroke={isDark ? '#16243A' : '#FFFFFF'}
@@ -1523,7 +1801,7 @@ export function AnalisisEmpresaTab({
                 </div>
               )}
 
-              {/* Scatter Footer Legend */}
+              {/* Scatter Footer Legend (includes diagonal Y = X legend pill without overlapping dots) */}
               <div className="mt-2 pt-2 border-t border-[var(--cla-border)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--cla-text-muted)]">
                 <div className="flex flex-wrap items-center gap-3">
                   {(['outperform', 'lagging', 'defensive', 'alert'] as MarketQuadrant[]).map((q) => (
@@ -1535,10 +1813,14 @@ export function AnalisisEmpresaTab({
                       <span>{QUADRANT_META[q].short}</span>
                     </span>
                   ))}
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--cla-text-heading)]">
+                    <span className="w-4 border-t-2 border-dashed border-[var(--cla-navy)] dark:border-[var(--cla-cyan)]" />
+                    <span>Y = X (Igual al mercado)</span>
+                  </span>
                 </div>
                 {newEntryCount > 0 && (
                   <span>
-                    +{newEntryCount} {newEntryCount === 1 ? 'plaza nueva' : 'plazas nuevas'} sin saldo en {baseShortLabel} (ver tabla)
+                    +{newEntryCount} {newEntryCount === 1 ? 'plaza nueva' : 'plazas nuevas'} sin saldo en {baseShortLabel}
                   </span>
                 )}
               </div>
@@ -1605,11 +1887,11 @@ export function AnalisisEmpresaTab({
                       <ArrowUpRight className="w-3.5 h-3.5" />
                       <span>Mayor motor de crecimiento</span>
                     </div>
-                    <div className="flex items-baseline justify-between mt-0.5">
+                    <div className="flex items-baseline justify-between mt-0.5 gap-2">
                       <span className="text-xs font-extrabold text-[var(--cla-text-heading)] truncate">
                         {topDriver.label}
                       </span>
-                      <span className="text-xs font-bold text-[var(--cla-success-text)]">
+                      <span className="text-xs font-bold text-[var(--cla-success-text)] shrink-0">
                         +{formatPEN(topDriver.empresaDelta, { compact: true })} (
                         {topDriver.empresaGrowthPct !== null
                           ? formatPercent(topDriver.empresaGrowthPct, 1, true)
@@ -1630,11 +1912,11 @@ export function AnalisisEmpresaTab({
                           : 'Mayor brecha negativa vs mercado'}
                       </span>
                     </div>
-                    <div className="flex items-baseline justify-between mt-0.5">
+                    <div className="flex items-baseline justify-between mt-0.5 gap-2">
                       <span className="text-xs font-extrabold text-[var(--cla-text-heading)] truncate">
                         {topRiskMarket.label}
                       </span>
-                      <span className="text-xs font-bold text-[var(--cla-danger-text)]">
+                      <span className="text-xs font-bold text-[var(--cla-danger-text)] shrink-0">
                         {topRiskMarket.empresaDelta < 0
                           ? `${formatPEN(topRiskMarket.empresaDelta, { compact: true })} (${formatPercent(
                               topRiskMarket.empresaGrowthPct,
@@ -1653,7 +1935,7 @@ export function AnalisisEmpresaTab({
           {/* Row 5: Executive Table of All Markets for Selected Company */}
           <ExecutiveTable
             title={`Desempeño Detallado por ${nivelLabel} — ${focusKpis.empresa} (${formatPeriodoLong(data.activePeriodoKey)})`}
-            subtitle={`Comparativa ${metricLabel} (${baseTag}) frente a ${referenceLabel} · Incluye brecha de crecimiento en pp y evolución de cuota`}
+            subtitle={`Comparativa ${metricLabel} (${baseTag}) frente a ${referenceLabel} · Haz clic en una plaza para inspeccionar su región en Cobertura Geográfica`}
             rows={marketRows}
             columns={tableColumns}
             rowKey={(r) => r.key}
@@ -1661,6 +1943,7 @@ export function AnalisisEmpresaTab({
             defaultSortKey="empresaActual"
             defaultSortDir="desc"
             highlightRow={(r) => r.quadrant === 'alert'}
+            onRowClick={onNavigateGeo ? (r) => onNavigateGeo(r.departamento) : undefined}
             csvFilename={`analisis_empresa_${focusKpis.empresa.replace(/\s+/g, '_')}_${nivel}_${data.activePeriodoKey}.csv`}
           />
         </>

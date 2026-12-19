@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getEmpresaMercadosAgregados } from '@/lib/supabase';
+import {
+  getEmpresaMercadosAgregados,
+  getEmpresaSameOfficeDecomposition,
+} from '@/lib/supabase';
 import { getComparisonPeriodKeys } from '@/lib/analytics';
 import { MarketLevel } from '@/types/sbs';
 
@@ -24,15 +27,36 @@ export async function GET(req: NextRequest) {
 
   try {
     const { prevYearKey, ytdBaseKey } = getComparisonPeriodKeys(periodoKey);
-    const payload = await getEmpresaMercadosAgregados({
-      empresa,
-      periodoKey,
-      ytdBaseKey,
-      prevYearKey,
-      nivel,
-      departamento,
+    const [payload, sameOfficeYtd, sameOfficeYoy] = await Promise.all([
+      getEmpresaMercadosAgregados({
+        empresa,
+        periodoKey,
+        ytdBaseKey,
+        prevYearKey,
+        nivel,
+        departamento,
+      }),
+      getEmpresaSameOfficeDecomposition({
+        empresa,
+        periodoKey,
+        baseKey: ytdBaseKey,
+        departamento,
+      }).catch(() => null),
+      getEmpresaSameOfficeDecomposition({
+        empresa,
+        periodoKey,
+        baseKey: prevYearKey,
+        departamento,
+      }).catch(() => null),
+    ]);
+
+    return NextResponse.json({
+      ...payload,
+      sameOffice: {
+        ytd: sameOfficeYtd,
+        yoy: sameOfficeYoy,
+      },
     });
-    return NextResponse.json(payload);
   } catch (err) {
     console.error('[API /sbs/empresa-mercados]', err);
     return NextResponse.json(

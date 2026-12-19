@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { DashboardFilters, MonedaFilter, RangoHistorico, SbsCatalog } from '@/types/sbs';
-import { formatPeriodoLong } from '@/lib/format';
+import { formatPeriodoLong, formatPeriodoShort } from '@/lib/format';
 
 interface FilterSidebarProps {
   catalog: SbsCatalog;
@@ -27,6 +27,7 @@ interface FilterSidebarProps {
   onCloseMobile: () => void;
   focusSegment: string | null;
   loadingDept: boolean;
+  activeEntityNames: Set<string>;
 }
 
 const RANGOS: { id: RangoHistorico; label: string }[] = [
@@ -53,15 +54,28 @@ export function FilterSidebar({
   onCloseMobile,
   focusSegment,
   loadingDept,
+  activeEntityNames,
 }: FilterSidebarProps) {
   const [peerSearch, setPeerSearch] = useState('');
+  const [focusSearch, setFocusSearch] = useState('');
+
+  const { activeFocusOptions, historicalFocusOptions } = useMemo(() => {
+    const q = focusSearch.trim().toLowerCase();
+    const matched = catalog.empresas.filter(
+      (e) => !q || e.empresa.toLowerCase().includes(q) || e.tipo_institucion.toLowerCase().includes(q)
+    );
+    const active = matched.filter((e) => activeEntityNames.has(e.empresa));
+    const historical = matched.filter((e) => !activeEntityNames.has(e.empresa));
+    return { activeFocusOptions: active, historicalFocusOptions: historical };
+  }, [catalog.empresas, focusSearch, activeEntityNames]);
 
   const availablePeers = useMemo(() => {
     const q = peerSearch.trim().toLowerCase();
     return catalog.empresas
       .filter((e) => e.empresa !== filters.entidadFoco)
+      .filter((e) => activeEntityNames.has(e.empresa) || filters.pares.includes(e.empresa))
       .filter((e) => !q || e.empresa.toLowerCase().includes(q) || e.tipo_institucion.toLowerCase().includes(q));
-  }, [catalog.empresas, filters.entidadFoco, peerSearch]);
+  }, [catalog.empresas, filters.entidadFoco, filters.pares, peerSearch, activeEntityNames]);
 
   const togglePeer = (empresa: string) => {
     const exists = filters.pares.includes(empresa);
@@ -78,11 +92,13 @@ export function FilterSidebar({
       'CMAC AREQUIPA',
       'CMAC CUSCO',
       'CMAC HUANCAYO',
+      'CMAC PIURA',
       'FINANCIERA CONFIANZA',
+      'COMPARTAMOS BANCO',
       'MIBANCO',
     ];
     const valid = candidates.filter(
-      (c) => c !== filters.entidadFoco && catalog.empresas.some((e) => e.empresa === c)
+      (c) => c !== filters.entidadFoco && activeEntityNames.has(c)
     );
     onChange({ pares: valid });
   };
@@ -243,7 +259,7 @@ export function FilterSidebar({
 
         <hr className="border-[var(--cla-border)]" />
 
-        {/* 5. Entidad Foco + Multi-selector de pares */}
+        {/* 5. Entidad Foco (con buscador + separación activas/históricas) */}
         <div className="space-y-2">
           <label className="flex items-center justify-between text-xs font-semibold text-[var(--cla-text-heading)]">
             <span className="inline-flex items-center gap-1.5">
@@ -252,16 +268,42 @@ export function FilterSidebar({
             </span>
             {focusSegment && <span className="cla-badge cla-badge-info text-[11px]">{focusSegment}</span>}
           </label>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--cla-text-muted)]" />
+            <input
+              type="text"
+              value={focusSearch}
+              onChange={(e) => setFocusSearch(e.target.value)}
+              placeholder="Buscar entidad foco..."
+              className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-md border border-[var(--cla-border)] bg-[var(--cla-bg)] text-[var(--cla-text)] focus:outline-none focus:ring-1 focus:ring-[var(--cla-cyan)]"
+            />
+          </div>
+
           <select
             value={filters.entidadFoco}
             onChange={(e) => onChange({ entidadFoco: e.target.value, pares: [] })}
             className="w-full text-xs px-2.5 py-2 rounded-md border-2 border-[var(--cla-cyan)] bg-[var(--cla-bg)] text-[var(--cla-text)] font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--cla-cyan)]"
           >
-            {catalog.empresas.map((e) => (
-              <option key={`${e.tipo_institucion}-${e.empresa}`} value={e.empresa}>
-                {e.empresa} ({e.tipo_institucion})
-              </option>
-            ))}
+            {activeFocusOptions.length > 0 && (
+              <optgroup label={`Activas en ${formatPeriodoShort(filters.periodoKey)} (${activeFocusOptions.length})`}>
+                {activeFocusOptions.map((e) => (
+                  <option key={`act-${e.empresa}`} value={e.empresa}>
+                    {e.empresa} ({e.tipo_institucion})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {historicalFocusOptions.length > 0 && (
+              <optgroup label={`Históricas / Sin saldo en corte (${historicalFocusOptions.length})`}>
+                {historicalFocusOptions.map((e) => (
+                  <option key={`hist-${e.empresa}`} value={e.empresa}>
+                    {e.empresa} ({e.tipo_institucion}
+                    {e.last_periodo_key ? ` · últ. ${formatPeriodoShort(e.last_periodo_key)}` : ''})
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </div>
 
@@ -303,7 +345,7 @@ export function FilterSidebar({
               type="text"
               value={peerSearch}
               onChange={(e) => setPeerSearch(e.target.value)}
-              placeholder="Filtrar entidades..."
+              placeholder="Filtrar pares activos..."
               className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-md border border-[var(--cla-border)] bg-[var(--cla-bg)] text-[var(--cla-text)] focus:outline-none focus:ring-1 focus:ring-[var(--cla-blue)]"
             />
           </div>

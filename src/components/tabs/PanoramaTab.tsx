@@ -1,7 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
-import { ArrowUpRight, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  ShieldAlert,
+  Sparkles,
+} from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -28,49 +36,81 @@ import {
   formatInt,
   formatPEN,
   formatPercent,
+  formatPP,
   formatPeriodoLong,
+  getHhiClassification,
   SEGMENT_COLORS,
   SEGMENT_COLORS_DARK,
 } from '@/lib/format';
 import { KpiCard } from '@/components/KpiCard';
 import { ExecutiveTable, TableColumn } from '@/components/ExecutiveTable';
+import { ClaChartTooltip } from '@/components/ClaChartTooltip';
 
 interface PanoramaTabProps {
   data: ComputedDashboardData;
   filters: DashboardFilters;
   isDark: boolean;
+  sidebarHidden?: boolean;
   onSelectFocusEntity: (empresa: string) => void;
   onInspectCompany?: (empresa: string) => void;
+  onOpenMethodology?: () => void;
 }
 
 export function PanoramaTab({
   data,
   filters,
   isDark,
+  sidebarHidden = false,
   onSelectFocusEntity,
   onInspectCompany,
+  onOpenMethodology,
 }: PanoramaTabProps) {
   const [seriesMode, setSeriesMode] = useState<'saldos' | 'ytd' | 'yoy'>('saldos');
   const [segGrowthMode, setSegGrowthMode] = useState<'ytd' | 'yoy'>('ytd');
+  const [segOrganicMode, setSegOrganicMode] = useState(false);
   const [expandedSegments, setExpandedSegments] = useState<Set<string>>(new Set());
 
   const palette = isDark ? CLA_CHART_COLORS.dark : CLA_CHART_COLORS.light;
   const segPalette = isDark ? SEGMENT_COLORS_DARK : SEGMENT_COLORS;
   const gridColor = isDark ? 'rgba(148,163,184,0.16)' : '#E2E8F0';
   const axisColor = isDark ? '#94A3B8' : '#64748B';
-  const tooltipStyle = {
-    backgroundColor: isDark ? '#0F172A' : '#003462',
-    border: '1px solid #00C8FF',
-    borderRadius: 8,
-    color: '#FFFFFF',
-    fontSize: 12,
-  };
+  const themeKey = isDark ? 'dark' : 'light';
 
   const scopeLabel =
     filters.tipoInstitucion === 'ALL' ? 'Sistema Financiero' : filters.tipoInstitucion;
   const ytdTag = `vs ${data.ytdBaseLabel}`;
 
   const { scopeKpis, focusKpis } = data;
+  const hhiMeta = getHhiClassification(scopeKpis.hhiCreditos);
+
+  // Top growth contributor in scope (by pp contribution YTD)
+  const topContributor = useMemo(() => {
+    const useSys = filters.tipoInstitucion === 'ALL';
+    const withAttr = data.entitiesInScope
+      .map((e) => ({
+        empresa: e.empresa,
+        pp: useSys ? e.contribucionSistemaYtdPp : e.contribucionSegmentoYtdPp,
+      }))
+      .filter((x) => x.pp !== null && x.pp > 0)
+      .sort((a, b) => (b.pp ?? 0) - (a.pp ?? 0));
+    return withAttr[0] ?? null;
+  }, [data.entitiesInScope, filters.tipoInstitucion]);
+
+  // Top 8 attribution bars for scope
+  const attributionData = useMemo(() => {
+    const useSys = filters.tipoInstitucion === 'ALL';
+    return data.entitiesInScope
+      .map((e) => ({
+        empresa: e.empresa,
+        pp: useSys ? e.contribucionSistemaYtdPp : e.contribucionSegmentoYtdPp,
+        creditos: e.creditos,
+        isFocus: e.isFocus,
+      }))
+      .filter((x) => x.pp !== null && Math.abs(x.pp) >= 0.01)
+      .sort((a, b) => Math.abs(b.pp ?? 0) - Math.abs(a.pp ?? 0))
+      .slice(0, 8)
+      .sort((a, b) => (b.pp ?? 0) - (a.pp ?? 0));
+  }, [data.entitiesInScope, filters.tipoInstitucion]);
 
   const toggleSegment = (seg: string) => {
     setExpandedSegments((prev) => {
@@ -98,10 +138,10 @@ export function PanoramaTab({
       label: 'Entidad Financiera',
       sortValue: (r) => r.empresa,
       render: (r) => (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-[175px]">
           <span className="font-medium text-[var(--cla-text)]">{r.empresa}</span>
           {r.isFocus && (
-            <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded bg-[#FA1C71] text-white">
+            <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded bg-[#FA1C71] text-white shrink-0">
               Foco
             </span>
           )}
@@ -158,6 +198,7 @@ export function PanoramaTab({
       key: 'creditosYoy',
       label: 'Créd. YoY %',
       align: 'right',
+      optional: true,
       sortValue: (r) => r.creditosYoyPct,
       render: (r) => {
         if (r.creditosYoyPct === null) return <span className="text-[var(--cla-text-muted)]">N/D</span>;
@@ -175,9 +216,31 @@ export function PanoramaTab({
       footerRender: () => formatPercent(scopeKpis.creditosYoy, 1, true),
     },
     {
+      key: 'momentum',
+      label: 'Momentum (3M-YoY)',
+      align: 'right',
+      optional: true,
+      sortValue: (r) => r.creditosMomentumPp,
+      render: (r) =>
+        r.creditosMomentumPp === null ? (
+          <span className="text-[var(--cla-text-muted)]">N/D</span>
+        ) : (
+          <span
+            className={`font-semibold ${
+              r.creditosMomentumPp >= 0 ? 'text-[var(--cla-green)]' : 'text-[var(--cla-magenta)]'
+            }`}
+          >
+            {formatPP(r.creditosMomentumPp, 1)}
+          </span>
+        ),
+      csvValue: (r) => (r.creditosMomentumPp !== null ? Number(r.creditosMomentumPp.toFixed(2)) : ''),
+      footerRender: () => formatPP(scopeKpis.creditosMomentumPp, 1),
+    },
+    {
       key: 'creditosMom',
       label: 'Créd. MoM %',
       align: 'right',
+      optional: true,
       sortValue: (r) => r.creditosMomPct,
       render: (r) => (
         <span className="text-xs text-[var(--cla-text-secondary)]">
@@ -191,6 +254,7 @@ export function PanoramaTab({
       key: 'depositos',
       label: 'Depósitos Totales',
       align: 'right',
+      optional: true,
       sortValue: (r) => r.depositos,
       render: (r) => formatPEN(r.depositos, { compact: true }),
       csvValue: (r) => Math.round(r.depositos * 1000),
@@ -204,6 +268,7 @@ export function PanoramaTab({
       key: 'depositosYtd',
       label: `Dep. ${ytdTag}`,
       align: 'right',
+      optional: true,
       sortValue: (r) => r.depositosYtdPct,
       render: (r) => {
         if (r.depositosYtdPct === null) return <span className="text-[var(--cla-text-muted)]">N/D</span>;
@@ -221,24 +286,34 @@ export function PanoramaTab({
       footerRender: () => formatPercent(scopeKpis.depositosYtd, 1, true),
     },
     {
-      key: 'depositosYoy',
-      label: 'Dep. YoY %',
+      key: 'contribucion',
+      label: `Aporte ${filters.tipoInstitucion === 'ALL' ? 'Sist.' : 'Seg.'} (pp)`,
       align: 'right',
-      sortValue: (r) => r.depositosYoyPct,
+      sortValue: (r) =>
+        filters.tipoInstitucion === 'ALL' ? r.contribucionSistemaYtdPp : r.contribucionSegmentoYtdPp,
       render: (r) => {
-        if (r.depositosYoyPct === null) return <span className="text-[var(--cla-text-muted)]">N/D</span>;
+        const val =
+          filters.tipoInstitucion === 'ALL'
+            ? r.contribucionSistemaYtdPp
+            : r.contribucionSegmentoYtdPp;
+        if (val === null) return <span className="text-[var(--cla-text-muted)]">N/D</span>;
         return (
           <span
-            className={`cla-badge ${
-              r.depositosYoyPct >= 0 ? 'cla-badge-success' : 'cla-badge-danger'
+            className={`font-semibold ${
+              val >= 0 ? 'text-[var(--cla-green)]' : 'text-[var(--cla-magenta)]'
             }`}
           >
-            {formatPercent(r.depositosYoyPct, 1, true)}
+            {formatPP(val, 2)}
           </span>
         );
       },
-      csvValue: (r) => (r.depositosYoyPct !== null ? Number(r.depositosYoyPct.toFixed(2)) : ''),
-      footerRender: () => formatPercent(scopeKpis.depositosYoy, 1, true),
+      csvValue: (r) => {
+        const val =
+          filters.tipoInstitucion === 'ALL'
+            ? r.contribucionSistemaYtdPp
+            : r.contribucionSegmentoYtdPp;
+        return val !== null ? Number(val.toFixed(3)) : '';
+      },
     },
     {
       key: 'shareSys',
@@ -257,14 +332,15 @@ export function PanoramaTab({
       key: 'oficinas',
       label: 'Oficinas',
       align: 'right',
+      optional: true,
       sortValue: (r) => r.oficinas,
       render: (r) => formatInt(r.oficinas),
       csvValue: (r) => r.oficinas,
       footerRender: (rows) => formatInt(rows.reduce((s, r) => s + r.oficinas, 0)),
     },
     {
-      key: 'prodOficina',
-      label: 'Créd. / Oficina',
+      key: 'saldoOficina',
+      label: 'Saldo / Oficina',
       align: 'right',
       sortValue: (r) => r.creditosPorOficina,
       render: (r) => formatPEN(r.creditosPorOficina, { compact: true }),
@@ -276,28 +352,103 @@ export function PanoramaTab({
 
   const hasYoYSeries = data.systemTimeSeries.some((d) => d.creditosYoy !== null);
   const hasYtdSeries = data.systemTimeSeries.some((d) => d.creditosYtd !== null);
-
   const canShowSegGrowth = segGrowthMode === 'ytd' ? data.hasYTD : data.hasYoY;
+
+  const kpiGridClass = sidebarHidden
+    ? 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4'
+    : 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 gap-4';
+
+  const segBarKeyCred =
+    segGrowthMode === 'ytd'
+      ? segOrganicMode
+        ? 'creditosYtdOrganic'
+        : 'creditosYtd'
+      : segOrganicMode
+        ? 'creditosYoyOrganic'
+        : 'creditosYoy';
 
   return (
     <div className="space-y-5">
+      {/* Executive Automated Narrative Strip */}
+      <div className="cla-card p-3.5 bg-gradient-to-r from-[var(--cla-surface)] via-[var(--cla-surface)] to-[var(--cla-info-bg)]/40 border-l-4 border-l-[var(--cla-cyan)]">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 text-xs">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Sparkles className="w-4 h-4 text-[var(--cla-cyan)] shrink-0 mt-0.5" />
+            <div className="space-y-1 text-[var(--cla-text-secondary)] leading-relaxed">
+              <div className="font-bold text-[var(--cla-text-heading)]">
+                Lectura Ejecutiva · {scopeLabel} ({formatPeriodoLong(data.activePeriodoKey)})
+              </div>
+              <p className="cla-tabular">
+                Cartera de <strong className="text-[var(--cla-text)]">{formatPEN(scopeKpis.creditos, { compact: true })}</strong>{' '}
+                ({formatPercent(scopeKpis.creditosYtd, 1, true)} {ytdTag}, {formatPercent(scopeKpis.creditosYoy, 1, true)} YoY)
+                {scopeKpis.creditosMomentumPp !== null && (
+                  <>
+                    {' · '}Momentum 3M:{' '}
+                    <strong
+                      className={
+                        scopeKpis.creditosMomentumPp >= 0
+                          ? 'text-[var(--cla-green)]'
+                          : 'text-[var(--cla-magenta)]'
+                      }
+                    >
+                      {scopeKpis.creditosMomentumPp >= 0 ? 'Acelerando' : 'Desacelerando'} (
+                      {formatPP(scopeKpis.creditosMomentumPp, 1)})
+                    </strong>
+                  </>
+                )}
+                {' · '}Concentración HHI <strong className="text-[var(--cla-text)]">{formatInt(scopeKpis.hhiCreditos)}</strong>{' '}
+                ({hhiMeta.short}, CR3: {formatPercent(scopeKpis.cr3Creditos, 1)}).
+                {topContributor && (
+                  <>
+                    {' '}Mayor motor de crecimiento:{' '}
+                    <strong className="text-[var(--cla-text)]">{topContributor.empresa}</strong> (
+                    {formatPP(topContributor.pp, 2)}).
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+
+          {data.compositionEvents.length > 0 && onOpenMethodology && (
+            <button
+              type="button"
+              onClick={onOpenMethodology}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[var(--cla-warning-bg)] text-[var(--cla-warning-text)] text-[11px] font-bold shrink-0 self-start md:self-center cursor-pointer hover:brightness-95"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <span>{data.compositionEvents.length} cambios de composición SBS</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Row of 5 Executive KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+      <div className={kpiGridClass}>
         <KpiCard
           label={`Créditos Directos · ${scopeLabel}`}
           value={formatPEN(scopeKpis.creditos, { compact: true })}
-          sublabel={`${scopeKpis.numEntidades} entidades activas en ${formatPeriodoLong(data.activePeriodoKey)}`}
+          sublabel={`${scopeKpis.numEntidades} entidades activas · HHI ${formatInt(scopeKpis.hhiCreditos)} (CR3 ${formatPercent(scopeKpis.cr3Creditos, 1)})`}
           yoyPct={scopeKpis.creditosYoy}
           ytdPct={scopeKpis.creditosYtd}
           ytdLabel={ytdTag}
           momPct={scopeKpis.creditosMom}
+          extraPill={
+            scopeKpis.creditosMomentumPp !== null
+              ? {
+                  text: `Mom. 3M ${formatPP(scopeKpis.creditosMomentumPp, 1)}`,
+                  className:
+                    scopeKpis.creditosMomentumPp >= 0 ? 'cla-badge-success' : 'cla-badge-warning',
+                  title: `Tasa anualizada 3M (${formatPercent(scopeKpis.creditos3mAnnPct, 1, true)}) menos YoY 12M`,
+                }
+              : undefined
+          }
           accent="default"
         />
 
         <KpiCard
           label={`Depósitos Totales · ${scopeLabel}`}
           value={formatPEN(scopeKpis.depositos, { compact: true })}
-          sublabel={`LDR (Créd/Dep): ${formatPercent(scopeKpis.ldr, 1)}`}
+          sublabel={`LDR: ${formatPercent(scopeKpis.ldr, 1)} · CASA: ${formatPercent(scopeKpis.casaPct, 1)}`}
           yoyPct={scopeKpis.depositosYoy}
           ytdPct={scopeKpis.depositosYtd}
           ytdLabel={ytdTag}
@@ -318,7 +469,7 @@ export function PanoramaTab({
           ytdLabel={ytdTag}
           momPct={focusKpis.present ? focusKpis.creditosMom : null}
           accent="magenta"
-          badgeTag="Entidad Foco"
+          badgeTag="Foco"
         />
 
         <KpiCard
@@ -339,9 +490,9 @@ export function PanoramaTab({
         />
 
         <KpiCard
-          label="Productividad por Oficina"
+          label="Saldo Promedio por Oficina"
           value={formatPEN(scopeKpis.creditosPorOficina, { compact: true })}
-          sublabel={`Red: ${formatInt(scopeKpis.oficinas)} oficinas · Foco: ${formatPEN(focusKpis.creditosPorOficina, { compact: true })}/of.`}
+          sublabel={`Red: ${formatInt(scopeKpis.oficinas)} ofic. · Foco: ${formatPEN(focusKpis.creditosPorOficina, { compact: true })}/of.`}
           yoyPct={scopeKpis.creditosPorOficinaYoy}
           ytdPct={scopeKpis.creditosPorOficinaYtd}
           ytdLabel={ytdTag}
@@ -364,11 +515,11 @@ export function PanoramaTab({
                 {seriesMode === 'yoy' && ' · Variación interanual 12 meses (YoY)'}
               </p>
             </div>
-            <div className="inline-flex rounded-md border border-[var(--cla-border)] overflow-hidden self-start">
+            <div className="inline-flex rounded-md border border-[var(--cla-border)] overflow-hidden self-start shrink-0">
               <button
                 type="button"
                 onClick={() => setSeriesMode('saldos')}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                   seriesMode === 'saldos'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -380,7 +531,7 @@ export function PanoramaTab({
                 type="button"
                 onClick={() => setSeriesMode('ytd')}
                 disabled={!hasYtdSeries}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-40 ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-40 ${
                   seriesMode === 'ytd'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -392,7 +543,7 @@ export function PanoramaTab({
                 type="button"
                 onClick={() => setSeriesMode('yoy')}
                 disabled={!hasYoYSeries}
-                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-40 ${
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-40 ${
                   seriesMode === 'yoy'
                     ? 'bg-[var(--cla-navy-btn)] text-white'
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
@@ -406,14 +557,18 @@ export function PanoramaTab({
           <div className="h-[300px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               {seriesMode === 'saldos' ? (
-                <AreaChart data={data.systemTimeSeries} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+                <AreaChart
+                  key={`evo-saldos-${themeKey}`}
+                  data={data.systemTimeSeries}
+                  margin={{ top: 8, right: 12, left: 4, bottom: 0 }}
+                >
                   <defs>
-                    <linearGradient id="gradCred" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor={palette[0]} stopOpacity={0.28} />
-                      <stop offset="95%" stopColor={palette[0]} stopOpacity={0.02} />
+                    <linearGradient id={`gradCred-${themeKey}`} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor={palette[0]} stopOpacity={0.3} />
+                      <stop offset="95%" stopColor={palette[0]} stopOpacity={0.03} />
                     </linearGradient>
-                    <linearGradient id="gradDep" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor={palette[1]} stopOpacity={0.25} />
+                    <linearGradient id={`gradDep-${themeKey}`} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor={palette[1]} stopOpacity={0.26} />
                       <stop offset="95%" stopColor={palette[1]} stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
@@ -427,11 +582,15 @@ export function PanoramaTab({
                     width={72}
                   />
                   <Tooltip
-                    contentStyle={tooltipStyle}
-                    formatter={(value: unknown, name: string) => [
-                      formatPEN(Number(value), { compact: true }),
-                      name,
-                    ]}
+                    content={(props) => (
+                      <ClaChartTooltip
+                        active={props.active}
+                        payload={props.payload as never}
+                        label={props.label}
+                        isDark={isDark}
+                        valueFormatter={(v) => formatPEN(v, { compact: true })}
+                      />
+                    )}
                   />
                   <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} />
                   <Area
@@ -440,7 +599,8 @@ export function PanoramaTab({
                     name="Créditos Directos"
                     stroke={palette[0]}
                     strokeWidth={2.5}
-                    fill="url(#gradCred)"
+                    fill={`url(#gradCred-${themeKey})`}
+                    isAnimationActive={false}
                   />
                   <Area
                     type="monotone"
@@ -448,11 +608,13 @@ export function PanoramaTab({
                     name="Depósitos Totales"
                     stroke={palette[1]}
                     strokeWidth={2.5}
-                    fill="url(#gradDep)"
+                    fill={`url(#gradDep-${themeKey})`}
+                    isAnimationActive={false}
                   />
                 </AreaChart>
               ) : seriesMode === 'ytd' ? (
                 <LineChart
+                  key={`evo-ytd-${themeKey}`}
                   data={data.systemTimeSeries.filter((d) => d.creditosYtd !== null || d.depositosYtd !== null)}
                   margin={{ top: 8, right: 12, left: 4, bottom: 0 }}
                 >
@@ -467,11 +629,15 @@ export function PanoramaTab({
                   />
                   <ReferenceLine y={0} stroke={axisColor} strokeDasharray="3 3" />
                   <Tooltip
-                    contentStyle={tooltipStyle}
-                    formatter={(value: unknown, name: string) => [
-                      formatPercent(Number(value), 2, true),
-                      name,
-                    ]}
+                    content={(props) => (
+                      <ClaChartTooltip
+                        active={props.active}
+                        payload={props.payload as never}
+                        label={props.label}
+                        isDark={isDark}
+                        valueFormatter={(v) => formatPercent(v, 2, true)}
+                      />
+                    )}
                   />
                   <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} />
                   <Line
@@ -482,6 +648,7 @@ export function PanoramaTab({
                     strokeWidth={2.5}
                     dot={{ r: 3.5 }}
                     connectNulls
+                    isAnimationActive={false}
                   />
                   <Line
                     type="monotone"
@@ -491,10 +658,12 @@ export function PanoramaTab({
                     strokeWidth={2.5}
                     dot={{ r: 3.5 }}
                     connectNulls
+                    isAnimationActive={false}
                   />
                 </LineChart>
               ) : (
                 <LineChart
+                  key={`evo-yoy-${themeKey}`}
                   data={data.systemTimeSeries.filter((d) => d.creditosYoy !== null || d.depositosYoy !== null)}
                   margin={{ top: 8, right: 12, left: 4, bottom: 0 }}
                 >
@@ -509,11 +678,15 @@ export function PanoramaTab({
                   />
                   <ReferenceLine y={0} stroke={axisColor} strokeDasharray="3 3" />
                   <Tooltip
-                    contentStyle={tooltipStyle}
-                    formatter={(value: unknown, name: string) => [
-                      formatPercent(Number(value), 2, true),
-                      name,
-                    ]}
+                    content={(props) => (
+                      <ClaChartTooltip
+                        active={props.active}
+                        payload={props.payload as never}
+                        label={props.label}
+                        isDark={isDark}
+                        valueFormatter={(v) => formatPercent(v, 2, true)}
+                      />
+                    )}
                   />
                   <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} />
                   <Line
@@ -524,6 +697,7 @@ export function PanoramaTab({
                     strokeWidth={2.5}
                     dot={{ r: 3.5 }}
                     connectNulls
+                    isAnimationActive={false}
                   />
                   <Line
                     type="monotone"
@@ -533,6 +707,7 @@ export function PanoramaTab({
                     strokeWidth={2.5}
                     dot={{ r: 3.5 }}
                     connectNulls
+                    isAnimationActive={false}
                   />
                 </LineChart>
               )}
@@ -540,7 +715,7 @@ export function PanoramaTab({
           </div>
         </div>
 
-        {/* Growth by Segment (vs Dic 25 & YoY toggle) */}
+        {/* Growth by Segment (vs Dic 25 & YoY + Same-Entity Organic toggle) */}
         <div className="cla-card p-4 lg:col-span-5 flex flex-col">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-3">
             <div>
@@ -548,34 +723,49 @@ export function PanoramaTab({
                 Crecimiento por Tipo de Institución
               </h3>
               <p className="text-xs text-[var(--cla-text-muted)]">
-                {segGrowthMode === 'ytd'
-                  ? `Crecimiento anual ${formatPeriodoLong(data.activePeriodoKey)} ${ytdTag}`
-                  : `Comparativa interanual YoY (${formatPeriodoLong(data.activePeriodoKey)} vs año ant.)`}
+                {segGrowthMode === 'ytd' ? `${ytdTag}` : 'YoY 12M'} ·{' '}
+                {segOrganicMode
+                  ? 'Solo entidades comparables (Same-Entity)'
+                  : 'Total reportado del segmento'}
               </p>
             </div>
-            <div className="inline-flex rounded-md border border-[var(--cla-border)] overflow-hidden self-start shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 self-start shrink-0">
               <button
                 type="button"
-                onClick={() => setSegGrowthMode('ytd')}
-                className={`px-2 py-1 text-xs font-semibold cursor-pointer ${
-                  segGrowthMode === 'ytd'
-                    ? 'bg-[var(--cla-navy-btn)] text-white'
-                    : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
+                onClick={() => setSegOrganicMode((v) => !v)}
+                title="Excluye distorsiones por cambios de licencia o salidas del sistema"
+                className={`px-2 py-1 text-[11px] font-semibold rounded border cursor-pointer whitespace-nowrap transition-colors ${
+                  segOrganicMode
+                    ? 'bg-[var(--cla-info-bg)] border-[var(--cla-cyan)] text-[var(--cla-info-text)]'
+                    : 'bg-[var(--cla-bg)] border-[var(--cla-border)] text-[var(--cla-text-secondary)]'
                 }`}
               >
-                {ytdTag}
+                Orgánico
               </button>
-              <button
-                type="button"
-                onClick={() => setSegGrowthMode('yoy')}
-                className={`px-2 py-1 text-xs font-semibold cursor-pointer ${
-                  segGrowthMode === 'yoy'
-                    ? 'bg-[var(--cla-navy-btn)] text-white'
-                    : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
-                }`}
-              >
-                YoY 12M
-              </button>
+              <div className="inline-flex rounded-md border border-[var(--cla-border)] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setSegGrowthMode('ytd')}
+                  className={`px-2 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                    segGrowthMode === 'ytd'
+                      ? 'bg-[var(--cla-navy-btn)] text-white'
+                      : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
+                  }`}
+                >
+                  {ytdTag}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSegGrowthMode('yoy')}
+                  className={`px-2 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                    segGrowthMode === 'yoy'
+                      ? 'bg-[var(--cla-navy-btn)] text-white'
+                      : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
+                  }`}
+                >
+                  YoY 12M
+                </button>
+              </div>
             </div>
           </div>
 
@@ -587,6 +777,7 @@ export function PanoramaTab({
             <div className="h-[300px] w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
+                  key={`seg-growth-${themeKey}`}
                   data={data.segmentBreakdown}
                   layout="vertical"
                   margin={{ top: 4, right: 18, left: 6, bottom: 4 }}
@@ -605,28 +796,66 @@ export function PanoramaTab({
                     tick={{ fill: axisColor, fontSize: 12, fontWeight: 600 }}
                     axisLine={false}
                     tickLine={false}
-                    width={88}
+                    width={92}
                   />
                   <ReferenceLine x={0} stroke={axisColor} />
                   <Tooltip
-                    contentStyle={tooltipStyle}
-                    formatter={(value: unknown, name: string) => [
-                      formatPercent(Number(value), 2, true),
-                      name,
-                    ]}
+                    content={(props) => (
+                      <ClaChartTooltip
+                        active={props.active}
+                        payload={props.payload as never}
+                        label={props.label}
+                        isDark={isDark}
+                        valueFormatter={(v) => formatPercent(v, 2, true)}
+                        extraRows={(items) => {
+                          const row = items[0]?.payload as
+                            | (typeof data.segmentBreakdown)[number]
+                            | undefined;
+                          if (!row) return [];
+                          const extras: { label: string; value: string; accent?: string }[] = [];
+                          const orgVal =
+                            segGrowthMode === 'ytd'
+                              ? row.creditosYtdOrganic
+                              : row.creditosYoyOrganic;
+                          if (!segOrganicMode && orgVal !== null) {
+                            extras.push({
+                              label: 'Créd. Orgánico (Same-Entity)',
+                              value: formatPercent(orgVal, 1, true),
+                              accent: '#6EE7B7',
+                            });
+                          }
+                          if (row.exitedEntitiesYtd.length > 0) {
+                            extras.push({
+                              label: 'Salidas / cambios',
+                              value: row.exitedEntitiesYtd.join(', '),
+                              accent: '#FCD34D',
+                            });
+                          }
+                          return extras;
+                        }}
+                      />
+                    )}
                   />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   <Bar
-                    dataKey={segGrowthMode === 'ytd' ? 'creditosYtd' : 'creditosYoy'}
-                    name={segGrowthMode === 'ytd' ? `Créditos ${ytdTag} %` : 'Créditos YoY %'}
+                    dataKey={segBarKeyCred}
+                    name={
+                      segOrganicMode
+                        ? `Créditos Orgánico ${segGrowthMode === 'ytd' ? ytdTag : 'YoY'} %`
+                        : segGrowthMode === 'ytd'
+                          ? `Créditos ${ytdTag} %`
+                          : 'Créditos YoY %'
+                    }
                     fill={palette[0]}
                     radius={[0, 4, 4, 0]}
+                    isAnimationActive={false}
                   />
                   <Bar
                     dataKey={segGrowthMode === 'ytd' ? 'depositosYtd' : 'depositosYoy'}
                     name={segGrowthMode === 'ytd' ? `Depósitos ${ytdTag} %` : 'Depósitos YoY %'}
                     fill={palette[1]}
                     radius={[0, 4, 4, 0]}
+                    isAnimationActive={false}
                   />
                 </BarChart>
               </ResponsiveContainer>
@@ -642,16 +871,16 @@ export function PanoramaTab({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
             <div>
               <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
-                Resumen por Tipo de Empresa (Estructura del Sistema)
+                Resumen por Tipo de Empresa (Estructura y Concentración HHI)
               </h3>
               <p className="text-xs text-[var(--cla-text-muted)]">
-                Haz clic en cualquier tipo de empresa para expandir sus entidades · Créditos Directos ({formatPeriodoLong(data.activePeriodoKey)})
+                Haz clic en cualquier segmento para desplegar sus entidades · Créditos Directos ({formatPeriodoLong(data.activePeriodoKey)})
               </p>
             </div>
             <button
               type="button"
               onClick={toggleAllSegments}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--cla-border-strong)] bg-[var(--cla-bg)] hover:border-[var(--cla-blue)] text-xs font-semibold text-[var(--cla-text-secondary)] transition-colors cursor-pointer self-start shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--cla-border-strong)] bg-[var(--cla-bg)] hover:border-[var(--cla-blue)] text-xs font-semibold text-[var(--cla-text-secondary)] transition-colors cursor-pointer self-start shrink-0 whitespace-nowrap"
             >
               {allExpanded ? (
                 <>
@@ -667,10 +896,10 @@ export function PanoramaTab({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-            <div className="md:col-span-4 h-[215px]">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+            <div className="xl:col-span-4 h-[215px]">
               <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
+                <PieChart key={`pie-${themeKey}`}>
                   <Pie
                     data={data.segmentBreakdown}
                     dataKey="creditos"
@@ -680,6 +909,7 @@ export function PanoramaTab({
                     innerRadius={48}
                     outerRadius={80}
                     paddingAngle={2}
+                    isAnimationActive={false}
                   >
                     {data.segmentBreakdown.map((entry, idx) => (
                       <Cell
@@ -691,17 +921,30 @@ export function PanoramaTab({
                     ))}
                   </Pie>
                   <Tooltip
-                    contentStyle={tooltipStyle}
-                    formatter={(value: unknown, name: string) => [
-                      formatPEN(Number(value), { compact: true }),
-                      name,
-                    ]}
+                    content={(props) => (
+                      <ClaChartTooltip
+                        active={props.active}
+                        payload={props.payload as never}
+                        isDark={isDark}
+                        valueFormatter={(v) => formatPEN(v, { compact: true })}
+                        extraRows={(items) => {
+                          const row = items[0]?.payload as
+                            | (typeof data.segmentBreakdown)[number]
+                            | undefined;
+                          if (!row) return [];
+                          return [
+                            { label: 'Share Sistema', value: formatPercent(row.shareCreditos, 1) },
+                            { label: 'HHI Segmento', value: formatInt(row.hhiCreditos) },
+                          ];
+                        }}
+                      />
+                    )}
                   />
                 </PieChart>
               </ResponsiveContainer>
             </div>
 
-            <div className="md:col-span-8 space-y-1.5">
+            <div className="xl:col-span-8 space-y-1.5">
               {data.segmentBreakdown.map((seg, idx) => {
                 const color = segPalette[seg.tipo_institucion] ?? palette[idx % palette.length];
                 const isExpanded = expandedSegments.has(seg.tipo_institucion);
@@ -715,9 +958,9 @@ export function PanoramaTab({
                       type="button"
                       onClick={() => toggleSegment(seg.tipo_institucion)}
                       aria-expanded={isExpanded}
-                      className="w-full flex items-center justify-between gap-2 text-xs py-2 px-2.5 hover:bg-[var(--cla-surface-hover)] transition-colors cursor-pointer cla-tabular text-left"
+                      className="w-full flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs py-2 px-2.5 hover:bg-[var(--cla-surface-hover)] transition-colors cursor-pointer cla-tabular text-left"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex items-center gap-2 min-w-[130px]">
                         {isExpanded ? (
                           <ChevronDown className="w-3.5 h-3.5 text-[var(--cla-blue)] shrink-0" />
                         ) : (
@@ -727,7 +970,7 @@ export function PanoramaTab({
                           className="w-2.5 h-2.5 rounded-full shrink-0"
                           style={{ backgroundColor: color }}
                         />
-                        <span className="font-bold text-[var(--cla-text-heading)] truncate">
+                        <span className="font-bold text-[var(--cla-text-heading)] whitespace-nowrap">
                           {seg.tipo_institucion}
                         </span>
                         <span className="text-[11px] text-[var(--cla-text-muted)] shrink-0">
@@ -735,8 +978,8 @@ export function PanoramaTab({
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <span className="font-bold text-[var(--cla-text-heading)]">
+                      <div className="flex items-center gap-2 shrink-0 ml-auto">
+                        <span className="font-bold text-[var(--cla-text-heading)] whitespace-nowrap">
                           {formatPEN(seg.creditos, { compact: true })}
                         </span>
                         <span className="w-11 text-right font-semibold text-[var(--cla-text-secondary)]">
@@ -744,8 +987,8 @@ export function PanoramaTab({
                         </span>
                         {seg.creditosYtd !== null ? (
                           <span
-                            title={`Crecimiento ${ytdTag}`}
-                            className={`cla-badge text-[11px] min-w-[60px] justify-center ${
+                            title={`Crecimiento ${ytdTag} · HHI ${formatInt(seg.hhiCreditos)}`}
+                            className={`cla-badge text-[11px] min-w-[58px] justify-center whitespace-nowrap ${
                               seg.creditosYtd >= 0 ? 'cla-badge-success' : 'cla-badge-danger'
                             }`}
                           >
@@ -819,23 +1062,31 @@ export function PanoramaTab({
           </div>
         </div>
 
-        {/* Productivity per Office by Segment */}
+        {/* Saldo Promedio por Oficina según Segmento */}
         <div className="cla-card p-4 lg:col-span-5 flex flex-col">
           <div className="mb-3">
             <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
-              Productividad Promedio por Oficina según Segmento
+              Saldo Promedio por Oficina según Segmento
             </h3>
             <p className="text-xs text-[var(--cla-text-muted)]">
-              Saldo promedio de Créditos por agencia operativa (S/ por oficina)
+              Cartera promedio de Créditos Directos por agencia operativa (S/ por oficina)
             </p>
           </div>
-          <div className="h-[220px] w-full flex-1">
+          <div className="h-[250px] w-full flex-1">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.segmentBreakdown} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+              <BarChart
+                key={`saldo-ofic-${themeKey}`}
+                data={data.segmentBreakdown}
+                margin={{ top: 8, right: 12, left: 4, bottom: 18 }}
+              >
                 <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                 <XAxis
                   dataKey="tipo_institucion"
-                  tick={{ fill: axisColor, fontSize: 12 }}
+                  interval={0}
+                  angle={-18}
+                  textAnchor="end"
+                  height={44}
+                  tick={{ fill: axisColor, fontSize: 11, fontWeight: 600 }}
                   axisLine={false}
                   tickLine={false}
                 />
@@ -847,30 +1098,123 @@ export function PanoramaTab({
                   width={72}
                 />
                 <Tooltip
-                  contentStyle={tooltipStyle}
-                  formatter={(value: unknown, name: string) => [
-                    formatPEN(Number(value), { compact: true }),
-                    name,
-                  ]}
+                  content={(props) => (
+                    <ClaChartTooltip
+                      active={props.active}
+                      payload={props.payload as never}
+                      label={props.label}
+                      isDark={isDark}
+                      valueFormatter={(v) => formatPEN(v, { compact: true })}
+                      extraRows={(items) => {
+                        const row = items[0]?.payload as
+                          | (typeof data.segmentBreakdown)[number]
+                          | undefined;
+                        if (!row) return [];
+                        return [
+                          { label: 'N° Oficinas', value: formatInt(row.oficinas) },
+                          { label: 'Entidades', value: formatInt(row.numEntidades) },
+                          { label: 'HHI Segmento', value: formatInt(row.hhiCreditos) },
+                        ];
+                      }}
+                    />
+                  )}
                 />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar
                   dataKey="creditosPorOficina"
-                  name="Créditos / Oficina"
+                  name="Saldo Promedio / Oficina"
                   fill={palette[0]}
                   radius={[4, 4, 0, 0]}
-                />
-                <Bar dataKey="oficinas" name="N° Oficinas" hide />
+                  isAnimationActive={false}
+                >
+                  {data.segmentBreakdown.map((entry, idx) => (
+                    <Cell
+                      key={entry.tipo_institucion}
+                      fill={segPalette[entry.tipo_institucion] ?? palette[idx % palette.length]}
+                    />
+                  ))}
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
       </div>
 
+      {/* Row 3: Growth Attribution Chart (Who moved the needle in pp) */}
+      {attributionData.length > 0 && (
+        <div className="cla-card p-4">
+          <div className="mb-3">
+            <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
+              Contribución al Crecimiento de Créditos ({scopeLabel} · {ytdTag})
+            </h3>
+            <p className="text-xs text-[var(--cla-text-muted)]">
+              Top entidades que más puntos porcentuales (pp) aportan o restan al crecimiento total del alcance seleccionado
+            </p>
+          </div>
+          <div className="h-[230px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                key={`attr-${themeKey}`}
+                data={attributionData}
+                layout="vertical"
+                margin={{ top: 4, right: 20, left: 6, bottom: 4 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke={gridColor} horizontal={false} />
+                <XAxis
+                  type="number"
+                  tickFormatter={(v) => `${Number(v).toFixed(1)} pp`}
+                  tick={{ fill: axisColor, fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="empresa"
+                  tick={{ fill: axisColor, fontSize: 11, fontWeight: 600 }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={150}
+                />
+                <ReferenceLine x={0} stroke={axisColor} />
+                <Tooltip
+                  content={(props) => (
+                    <ClaChartTooltip
+                      active={props.active}
+                      payload={props.payload as never}
+                      label={props.label}
+                      isDark={isDark}
+                      valueFormatter={(v) => formatPP(v, 2)}
+                      extraRows={(items) => {
+                        const row = items[0]?.payload as (typeof attributionData)[number] | undefined;
+                        if (!row) return [];
+                        return [{ label: 'Saldo actual', value: formatPEN(row.creditos, { compact: true }) }];
+                      }}
+                    />
+                  )}
+                />
+                <Bar dataKey="pp" name={`Aporte ${ytdTag}`} radius={[0, 4, 4, 0]} isAnimationActive={false}>
+                  {attributionData.map((entry) => (
+                    <Cell
+                      key={entry.empresa}
+                      fill={
+                        entry.isFocus
+                          ? '#FA1C71'
+                          : (entry.pp ?? 0) >= 0
+                            ? '#0E9F6E'
+                            : '#D97706'
+                      }
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
+
       {/* Executive Entity Table */}
       <ExecutiveTable
         title={`Ranking de Entidades — ${scopeLabel} (${formatPeriodoLong(data.activePeriodoKey)})`}
-        subtitle={`Haz clic en cualquier fila para convertirla en Entidad Foco · Crecimiento anual ${ytdTag} y YoY (12M) · Montos en Soles`}
+        subtitle={`Haz clic en cualquier fila para convertirla en Entidad Foco · Crecimiento ${ytdTag}, Momentum 3M y Aporte en pp`}
         rows={data.entitiesInScope}
         columns={columns}
         rowKey={(r) => `${r.tipo_institucion}-${r.empresa}`}

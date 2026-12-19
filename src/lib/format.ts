@@ -54,8 +54,8 @@ export function formatPeriodoLong(periodoKey: number): string {
 }
 
 /**
- * Formatea montos en Soles (input ya convertido a soles completos si multiply=false,
- * o en miles de soles SBS por defecto cuando multiply=true).
+ * Formatea montos en Soles (input ya convertido a soles completos si alreadySoles=true,
+ * o en miles de soles SBS por defecto cuando alreadySoles=false).
  */
 export function formatPEN(
   rawValue: number | null | undefined,
@@ -63,7 +63,8 @@ export function formatPEN(
 ): string {
   if (rawValue === null || rawValue === undefined || Number.isNaN(Number(rawValue))) return '—';
   const { compact = false, decimals = 0, alreadySoles = false } = options;
-  const num = Number(rawValue) * (alreadySoles ? 1 : SBS_UNIT_MULTIPLIER);
+  let num = Number(rawValue) * (alreadySoles ? 1 : SBS_UNIT_MULTIPLIER);
+  if (Math.abs(num) < 1e-6) num = 0;
   const sign = num < 0 ? '-' : '';
   const abs = Math.abs(num);
 
@@ -83,7 +84,8 @@ export function formatMillionsPEN(rawMilesValue: number | null | undefined, deci
   if (rawMilesValue === null || rawMilesValue === undefined || Number.isNaN(Number(rawMilesValue))) {
     return '—';
   }
-  const millions = Number(rawMilesValue) / 1000;
+  let millions = Number(rawMilesValue) / 1000;
+  if (Math.abs(millions) < Math.pow(10, -decimals) / 2) millions = 0;
   const sign = millions < 0 ? '-' : '';
   return `${sign}S/ ${Math.abs(millions).toLocaleString('en-US', {
     minimumFractionDigits: decimals,
@@ -91,33 +93,53 @@ export function formatMillionsPEN(rawMilesValue: number | null | undefined, deci
   })}M`;
 }
 
+/**
+ * Formatea ticks de ejes numéricos evitando colisiones de redondeo (ej. "S/ 3B", "S/ 3B").
+ */
 export function formatAxisPEN(rawMilesValue: number): string {
   const soles = rawMilesValue * SBS_UNIT_MULTIPLIER;
+  if (Math.abs(soles) < 1e-6) return 'S/ 0';
   const abs = Math.abs(soles);
   const sign = soles < 0 ? '-' : '';
-  if (abs >= 1e9) return `${sign}S/ ${(abs / 1e9).toFixed(0)}B`;
-  if (abs >= 1e6) return `${sign}S/ ${(abs / 1e6).toFixed(0)}M`;
-  if (abs >= 1e3) return `${sign}S/ ${(abs / 1e3).toFixed(0)}K`;
-  return `${sign}S/ ${abs.toFixed(0)}`;
+
+  const formatScaled = (val: number, suffix: string) => {
+    const needsDecimal = val < 10 && Math.abs(val - Math.round(val)) >= 0.05;
+    const formatted = needsDecimal ? val.toFixed(1) : Math.round(val).toString();
+    return `${sign}S/ ${formatted}${suffix}`;
+  };
+
+  if (abs >= 1e9) return formatScaled(abs / 1e9, 'B');
+  if (abs >= 1e6) return formatScaled(abs / 1e6, 'M');
+  if (abs >= 1e3) return formatScaled(abs / 1e3, 'K');
+  return `${sign}S/ ${Math.round(abs)}`;
+}
+
+/**
+ * Normaliza valores muy cercanos a 0 para eliminar artefactos "-0.0%" / "-0.00 pp".
+ */
+function normalizeZero(value: number, decimals: number): number {
+  const threshold = Math.pow(10, -decimals) / 2;
+  return Math.abs(value) < threshold ? 0 : value;
 }
 
 export function formatPercent(value: number | null | undefined, decimals = 1, signed = false): string {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return 'N/D';
-  const num = Number(value);
+  const num = normalizeZero(Number(value), decimals);
   const prefix = signed && num > 0 ? '+' : '';
   return `${prefix}${num.toFixed(decimals)}%`;
 }
 
 export function formatPP(value: number | null | undefined, decimals = 2): string {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return 'N/D';
-  const num = Number(value);
+  const num = normalizeZero(Number(value), decimals);
   const prefix = num > 0 ? '+' : '';
   return `${prefix}${num.toFixed(decimals)} pp`;
 }
 
 export function formatInt(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
-  return Math.round(Number(value)).toLocaleString('en-US');
+  const rounded = Math.round(Number(value));
+  return (Object.is(rounded, -0) ? 0 : rounded).toLocaleString('en-US');
 }
 
 export function calcGrowthPct(current: number, base: number | null | undefined): number | null {
@@ -136,13 +158,31 @@ export function getKpiDeltaStatus(
   return isPositiveMove ? 'success' : 'danger';
 }
 
+export function getHhiClassification(hhi: number): {
+  label: string;
+  short: string;
+  badgeClass: string;
+} {
+  if (hhi >= 2500) {
+    return { label: 'Altamente concentrado', short: 'Concentrado', badgeClass: 'cla-badge-danger' };
+  }
+  if (hhi >= 1500) {
+    return { label: 'Moderadamente concentrado', short: 'Moderado', badgeClass: 'cla-badge-warning' };
+  }
+  return { label: 'Mercado competitivo', short: 'Competitivo', badgeClass: 'cla-badge-success' };
+}
+
 export function monedaLabel(moneda: MonedaFilter): string {
   if (moneda === 'MN') return 'Moneda Nacional (S/)';
   if (moneda === 'ME') return 'Moneda Extranjera (eq. S/)';
   return 'Total (MN + ME)';
 }
 
-export function exportToCsv(filename: string, headers: string[], rows: (string | number | null | undefined)[][]) {
+export function exportToCsv(
+  filename: string,
+  headers: string[],
+  rows: (string | number | null | undefined)[][]
+) {
   const escapeCell = (val: string | number | null | undefined) => {
     if (val === null || val === undefined) return '';
     const str = String(val);
@@ -163,4 +203,21 @@ export function exportToCsv(filename: string, headers: string[], rows: (string |
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+export async function copyTableAsTsv(
+  headers: string[],
+  rows: (string | number | null | undefined)[][]
+): Promise<boolean> {
+  const cleanCell = (val: string | number | null | undefined) =>
+    val === null || val === undefined ? '' : String(val).replace(/[\t\r\n]+/g, ' ');
+  const tsv = [headers.map(cleanCell).join('\t'), ...rows.map((r) => r.map(cleanCell).join('\t'))].join(
+    '\n'
+  );
+  try {
+    await navigator.clipboard.writeText(tsv);
+    return true;
+  } catch {
+    return false;
+  }
 }

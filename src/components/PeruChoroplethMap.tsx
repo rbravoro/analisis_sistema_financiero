@@ -7,9 +7,16 @@ import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { FeatureCollection, Geometry } from 'geojson';
 import peruTopoRaw from '@/data/peru-departments.json';
 import { DepartmentAggRow } from '@/lib/analytics';
-import { formatInt, formatPEN, formatPercent } from '@/lib/format';
+import { formatInt, formatPEN, formatPercent, getHhiClassification } from '@/lib/format';
 
-export type MapMetric = 'creditos' | 'depositos' | 'creditosYtd' | 'creditosYoy' | 'focusShare' | 'oficinas';
+export type MapMetric =
+  | 'creditos'
+  | 'depositos'
+  | 'creditosYtd'
+  | 'creditosYoy'
+  | 'focusShare'
+  | 'hhi'
+  | 'oficinas';
 
 interface PeruChoroplethMapProps {
   departments: DepartmentAggRow[];
@@ -57,6 +64,15 @@ function colorForYoY(yoy: number | null, isDark: boolean): string {
   return '#FA1C71';
 }
 
+function colorForHhi(hhi: number, isDark: boolean): string {
+  if (hhi <= 0) return isDark ? '#1E293B' : '#E2E8F0';
+  if (hhi < 1500) return '#0E9F6E'; // Competitivo
+  if (hhi < 2000) return '#34D399';
+  if (hhi < 2500) return '#F59E0B'; // Moderado
+  if (hhi < 3500) return '#EC4899'; // Concentrado
+  return '#FA1C71'; // Muy concentrado
+}
+
 export function PeruChoroplethMap({
   departments,
   extranjero,
@@ -77,6 +93,7 @@ export function PeruChoroplethMap({
       { id: 'creditosYtd', label: `vs ${ytdBaseLabel}` },
       { id: 'creditosYoy', label: 'YoY %' },
       { id: 'focusShare', label: 'Share Foco' },
+      { id: 'hhi', label: 'HHI Conc.' },
       { id: 'oficinas', label: 'Oficinas' },
     ],
     [ytdBaseLabel]
@@ -121,9 +138,8 @@ export function PeruChoroplethMap({
     return { paths: items };
   }, []);
 
-  // Use log/quantile scaling for volume so Lima doesn't wash out the rest of Peru
   const maxVal = useMemo(() => {
-    if (metric === 'creditosYoy' || metric === 'creditosYtd') return 1;
+    if (metric === 'creditosYoy' || metric === 'creditosYtd' || metric === 'hhi') return 1;
     const vals = departments.map((d) => {
       if (metric === 'creditos') return d.creditos;
       if (metric === 'depositos') return d.depositos;
@@ -137,6 +153,7 @@ export function PeruChoroplethMap({
     if (!row) return isDark ? '#1E293B' : '#E2E8F0';
     if (metric === 'creditosYtd') return colorForYoY(row.creditosYtd, isDark);
     if (metric === 'creditosYoy') return colorForYoY(row.creditosYoy, isDark);
+    if (metric === 'hhi') return colorForHhi(row.hhiCreditos, isDark);
     if (metric === 'focusShare') {
       if (row.focusCreditos <= 0) return isDark ? '#162235' : '#F1F5F9';
       const t = Math.log1p(row.focusShareDepto) / Math.log1p(Math.max(1, maxVal));
@@ -154,7 +171,7 @@ export function PeruChoroplethMap({
 
   return (
     <div className="cla-card p-4 flex flex-col h-full">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+      <div className="flex flex-col gap-2 mb-3">
         <div>
           <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
             Mapa Coroplético del Perú (24 Departamentos + Callao)
@@ -169,7 +186,7 @@ export function PeruChoroplethMap({
               key={opt.id}
               type="button"
               onClick={() => onChangeMetric(opt.id)}
-              className={`px-2 py-1 text-xs font-semibold rounded cursor-pointer transition-colors ${
+              className={`px-2 py-1 text-xs font-semibold rounded cursor-pointer transition-colors whitespace-nowrap ${
                 metric === opt.id
                   ? 'bg-[var(--cla-navy-btn)] text-white'
                   : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)] border border-[var(--cla-border)] hover:border-[var(--cla-blue)]'
@@ -262,7 +279,16 @@ export function PeruChoroplethMap({
 
           {/* Color scale legend */}
           <div className="flex items-center gap-1.5 text-[11px] text-[var(--cla-text-muted)]">
-            {isGrowthMetric ? (
+            {metric === 'hhi' ? (
+              <>
+                <span className="inline-block w-3 h-2.5 rounded-sm bg-[#0E9F6E]" />
+                <span>&lt;1.5K Comp.</span>
+                <span className="inline-block w-3 h-2.5 rounded-sm bg-[#F59E0B]" />
+                <span>Mod.</span>
+                <span className="inline-block w-3 h-2.5 rounded-sm bg-[#FA1C71]" />
+                <span>&gt;2.5K Conc.</span>
+              </>
+            ) : isGrowthMetric ? (
               <>
                 <span className="inline-block w-3 h-2.5 rounded-sm bg-[#FA1C71]" />
                 <span>&lt;-6%</span>
@@ -331,13 +357,15 @@ export function PeruChoroplethMap({
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-sky-200">Depósitos:</span>
-                <span className="font-semibold">{formatPEN(hovered.dep.depositos, { compact: true })}</span>
+                <span className="text-sky-200">HHI / CR3:</span>
+                <span className="font-semibold">
+                  {formatInt(hovered.dep.hhiCreditos)} ({getHhiClassification(hovered.dep.hhiCreditos).short}) · {formatPercent(hovered.dep.cr3Creditos, 0)}
+                </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-sky-200">Oficinas / Entidades:</span>
+                <span className="text-sky-200">Saldo / Oficina:</span>
                 <span className="font-semibold">
-                  {formatInt(hovered.dep.oficinas)} / {hovered.dep.numEntidades}
+                  {formatPEN(hovered.dep.creditosPorOficina, { compact: true })}
                 </span>
               </div>
               <div className="pt-1 mt-1 border-t border-sky-700/70 flex justify-between">

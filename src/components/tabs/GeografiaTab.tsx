@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ChevronRight, Loader2, MapPin } from 'lucide-react';
+import { ChevronRight, Compass, Loader2, MapPin } from 'lucide-react';
 import {
   computeDepartmentSummary,
   DepartmentAggRow,
@@ -29,13 +29,17 @@ import {
   formatPercent,
   formatPeriodoLong,
   formatPeriodoShort,
+  getHhiClassification,
 } from '@/lib/format';
 import { MapMetric, PeruChoroplethMap } from '@/components/PeruChoroplethMap';
 import { ExecutiveTable, TableColumn } from '@/components/ExecutiveTable';
+import { ClaChartTooltip } from '@/components/ClaChartTooltip';
 
 interface GeografiaTabProps {
   filters: DashboardFilters;
   isDark: boolean;
+  requestedDepartamento?: string | null;
+  onConsumedRequestedDepto?: () => void;
 }
 
 interface GeoSummaryPayload {
@@ -67,19 +71,35 @@ interface DistrictComputedRow {
   focusShare: number;
 }
 
-export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
+export function GeografiaTab({
+  filters,
+  isDark,
+  requestedDepartamento,
+  onConsumedRequestedDepto,
+}: GeografiaTabProps) {
   const [summary, setSummary] = useState<GeoSummaryPayload | null>(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
 
   const [mapMetric, setMapMetric] = useState<MapMetric>('creditos');
   const [selectedDepto, setSelectedDepto] = useState<string>(
-    filters.departamento !== 'ALL' ? filters.departamento : 'Puno'
+    requestedDepartamento || (filters.departamento !== 'ALL' ? filters.departamento : 'Puno')
   );
   const [selectedProvincia, setSelectedProvincia] = useState<string>('ALL');
 
   const [drilldown, setDrilldown] = useState<GeoDrilldownPayload | null>(null);
   const [loadingDrill, setLoadingDrill] = useState(false);
+
+  const themeKey = isDark ? 'dark' : 'light';
+
+  // Consume cross-tab jump target from Análisis por Empresa
+  useEffect(() => {
+    if (requestedDepartamento) {
+      setSelectedDepto(requestedDepartamento);
+      setSelectedProvincia('ALL');
+      onConsumedRequestedDepto?.();
+    }
+  }, [requestedDepartamento, onConsumedRequestedDepto]);
 
   // Sync with global department filter when changed
   useEffect(() => {
@@ -270,13 +290,6 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
   const palette = isDark ? CLA_CHART_COLORS.dark : CLA_CHART_COLORS.light;
   const gridColor = isDark ? 'rgba(148,163,184,0.16)' : '#E2E8F0';
   const axisColor = isDark ? '#94A3B8' : '#64748B';
-  const tooltipStyle = {
-    backgroundColor: isDark ? '#0F172A' : '#003462',
-    border: '1px solid #00C8FF',
-    borderRadius: 8,
-    color: '#FFFFFF',
-    fontSize: 12,
-  };
 
   const topExLima = useMemo(() => {
     if (!deptSummary) return [];
@@ -298,7 +311,7 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
       label: 'Departamento',
       sortValue: (r) => r.departamento,
       render: (r) => (
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 min-w-[130px]">
           <MapPin className="w-3.5 h-3.5 text-[var(--cla-blue)] shrink-0" />
           <span className="font-semibold">{r.departamento}</span>
         </div>
@@ -334,6 +347,7 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
       key: 'creditosYoy',
       label: 'Créd. YoY %',
       align: 'right',
+      optional: true,
       sortValue: (r) => r.creditosYoy,
       render: (r) =>
         r.creditosYoy === null ? (
@@ -355,9 +369,25 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
       footerRender: (rows) => formatPercent(rows.reduce((s, r) => s + r.shareNacionalCreditos, 0), 1),
     },
     {
+      key: 'hhi',
+      label: 'HHI Conc.',
+      align: 'right',
+      sortValue: (r) => r.hhiCreditos,
+      render: (r) => {
+        const meta = getHhiClassification(r.hhiCreditos);
+        return (
+          <span title={`${meta.label} · CR3: ${formatPercent(r.cr3Creditos, 1)}`} className={`cla-badge ${meta.badgeClass}`}>
+            {formatInt(r.hhiCreditos)}
+          </span>
+        );
+      },
+      csvValue: (r) => Math.round(r.hhiCreditos),
+    },
+    {
       key: 'depositos',
       label: 'Depósitos',
       align: 'right',
+      optional: true,
       sortValue: (r) => r.depositos,
       render: (r) => formatPEN(r.depositos, { compact: true }),
       csvValue: (r) => Math.round(r.depositos * 1000),
@@ -367,10 +397,20 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
       key: 'oficinas',
       label: 'Oficinas',
       align: 'right',
+      optional: true,
       sortValue: (r) => r.oficinas,
       render: (r) => formatInt(r.oficinas),
       csvValue: (r) => r.oficinas,
       footerRender: (rows) => formatInt(rows.reduce((s, r) => s + r.oficinas, 0)),
+    },
+    {
+      key: 'saldoOfic',
+      label: 'Saldo / Ofic.',
+      align: 'right',
+      optional: true,
+      sortValue: (r) => r.creditosPorOficina,
+      render: (r) => formatPEN(r.creditosPorOficina, { compact: true }),
+      csvValue: (r) => (r.creditosPorOficina !== null ? Math.round(r.creditosPorOficina * 1000) : ''),
     },
     {
       key: 'focusCreditos',
@@ -400,6 +440,7 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
       key: 'focusOfic',
       label: 'Ofic. Foco',
       align: 'right',
+      optional: true,
       sortValue: (r) => r.focusOficinas,
       render: (r) => (r.focusOficinas > 0 ? formatInt(r.focusOficinas) : '—'),
       csvValue: (r) => r.focusOficinas,
@@ -451,6 +492,7 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
       key: 'yoy',
       label: 'Créd. YoY %',
       align: 'right',
+      optional: true,
       sortValue: (r) => r.creditosYoy,
       render: (r) =>
         r.creditosYoy === null ? (
@@ -466,6 +508,7 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
       key: 'depositos',
       label: 'Depósitos',
       align: 'right',
+      optional: true,
       sortValue: (r) => r.depositos,
       render: (r) => formatPEN(r.depositos, { compact: true }),
       csvValue: (r) => Math.round(r.depositos * 1000),
@@ -484,6 +527,7 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
       key: 'entidades',
       label: 'Entidades',
       align: 'right',
+      optional: true,
       sortValue: (r) => r.numEntidades,
       render: (r) => formatInt(r.numEntidades),
       csvValue: (r) => r.numEntidades,
@@ -559,9 +603,17 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
                     {selectedDeptObj.departamento}
                   </h3>
                 </div>
-                <span className="cla-badge cla-badge-info">
-                  {formatPercent(selectedDeptObj.shareNacionalCreditos, 2)} del total nacional
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="cla-badge cla-badge-info">
+                    {formatPercent(selectedDeptObj.shareNacionalCreditos, 2)} nac.
+                  </span>
+                  <span
+                    className={`cla-badge ${getHhiClassification(selectedDeptObj.hhiCreditos).badgeClass}`}
+                    title={`CR3: ${formatPercent(selectedDeptObj.cr3Creditos, 1)}`}
+                  >
+                    HHI {formatInt(selectedDeptObj.hhiCreditos)} ({getHhiClassification(selectedDeptObj.hhiCreditos).short})
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 cla-tabular">
@@ -590,12 +642,18 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
                     {formatPEN(selectedDeptObj.depositos, { compact: true })}
                   </div>
                   <div className="text-[11px] text-[var(--cla-text-muted)]">
-                    {formatInt(selectedDeptObj.oficinas)} oficinas · {selectedDeptObj.numEntidades} ent.
+                    {formatInt(selectedDeptObj.oficinas)} ofic. · {selectedDeptObj.numEntidades} ent.
+                  </div>
+                  <div className="text-[10px] text-[var(--cla-text-muted)]">
+                    {formatPEN(selectedDeptObj.creditosPorOficina, { compact: true })}/of.
                   </div>
                 </div>
 
                 <div className="p-2.5 rounded-lg bg-[var(--cla-bg)] border border-[var(--cla-border)]">
-                  <div className="text-[11px] text-[var(--cla-magenta)] font-semibold truncate">
+                  <div
+                    className="text-[11px] text-[var(--cla-magenta)] font-semibold leading-tight"
+                    title={filters.entidadFoco}
+                  >
                     {filters.entidadFoco}
                   </div>
                   <div className="text-sm font-extrabold text-[var(--cla-text-heading)] mt-0.5">
@@ -645,6 +703,7 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
             <div className="h-[310px] w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
+                  key={`geo-top-${themeKey}`}
                   data={topExLima}
                   layout="vertical"
                   margin={{ top: 4, right: 16, left: 6, bottom: 4 }}
@@ -666,17 +725,30 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
                     width={96}
                   />
                   <Tooltip
-                    contentStyle={tooltipStyle}
-                    formatter={(value: unknown, name: string) => [
-                      formatPEN(Number(value), { compact: true }),
-                      name,
-                    ]}
+                    content={(props) => (
+                      <ClaChartTooltip
+                        active={props.active}
+                        payload={props.payload as never}
+                        label={props.label}
+                        isDark={isDark}
+                        valueFormatter={(v) => formatPEN(v, { compact: true })}
+                        extraRows={(items) => {
+                          const row = items[0]?.payload as DepartmentAggRow | undefined;
+                          if (!row) return [];
+                          return [
+                            { label: `Crec. ${ytdTag}`, value: formatPercent(row.creditosYtd, 1, true) },
+                            { label: 'HHI Región', value: formatInt(row.hhiCreditos) },
+                          ];
+                        }}
+                      />
+                    )}
                   />
                   <Bar
                     dataKey="creditos"
                     name="Créditos Directos"
                     radius={[0, 4, 4, 0]}
                     cursor="pointer"
+                    isAnimationActive={false}
                     onClick={(barData) => {
                       if (barData?.departamento) {
                         setSelectedDepto(String(barData.departamento));
@@ -697,6 +769,82 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
           </div>
         </div>
       </div>
+
+      {/* NEW: White-Space Opportunities Radar (Regions where Focus Entity has 0 offices) */}
+      {deptSummary && deptSummary.whiteSpaceDepartments.length > 0 && (
+        <div className="cla-card p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[var(--cla-border)]">
+            <div className="flex items-start gap-2">
+              <Compass className="w-4 h-4 text-[var(--cla-magenta)] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
+                  Radar de Oportunidades Territoriales (&ldquo;White-Space&rdquo;) — Plazas sin Oficinas de {filters.entidadFoco}
+                </h3>
+                <p className="text-xs text-[var(--cla-text-muted)]">
+                  Regiones ordenadas por tamaño de mercado donde {filters.entidadFoco} aún no opera agencias · Haz clic para explorar sus provincias y distritos
+                </p>
+              </div>
+            </div>
+            <span className="cla-badge cla-badge-info self-start shrink-0">
+              {deptSummary.whiteSpaceDepartments.length} regiones sin presencia
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 cla-tabular">
+            {deptSummary.whiteSpaceDepartments.slice(0, 8).map((dep) => {
+              const hhiMeta = getHhiClassification(dep.hhiCreditos);
+              const isSelected = dep.departamento === selectedDepto;
+              return (
+                <button
+                  key={dep.departamento}
+                  type="button"
+                  onClick={() => {
+                    setSelectedDepto(dep.departamento);
+                    setSelectedProvincia('ALL');
+                  }}
+                  className={`text-left p-3 rounded-lg border transition-all cursor-pointer hover:shadow-sm ${
+                    isSelected
+                      ? 'border-[var(--cla-magenta)] bg-[var(--cla-info-bg)]'
+                      : 'border-[var(--cla-border)] bg-[var(--cla-bg)] hover:border-[var(--cla-cyan)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-xs font-extrabold text-[var(--cla-text-heading)] truncate">
+                      {dep.departamento}
+                    </span>
+                    <span className={`cla-badge text-[10px] ${hhiMeta.badgeClass}`}>
+                      HHI {formatInt(dep.hhiCreditos)}
+                    </span>
+                  </div>
+                  <div className="text-base font-extrabold text-[var(--cla-text-heading)] mt-1">
+                    {formatPEN(dep.creditos, { compact: true })}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] mt-1">
+                    <span
+                      className={`font-semibold ${
+                        (dep.creditosYtd ?? 0) >= 0 ? 'text-[var(--cla-green)]' : 'text-[var(--cla-magenta)]'
+                      }`}
+                    >
+                      {ytdTag}: {formatPercent(dep.creditosYtd, 1, true)}
+                    </span>
+                    <span className="text-[var(--cla-text-muted)]">
+                      {formatInt(dep.oficinas)} ofic.
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[var(--cla-text-secondary)] mt-1.5 pt-1.5 border-t border-[var(--cla-border)]">
+                    Pares del segmento:{' '}
+                    <strong>
+                      {dep.segmentPeerOficinas > 0
+                        ? `${formatInt(dep.segmentPeerOficinas)} ofic. (${formatPEN(dep.segmentPeerCreditos, { compact: true })})`
+                        : 'Sin pares'}
+                    </strong>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Interactive Drill-Down Section: Departamento -> Provincia -> Distrito */}
       <div className="cla-card p-4 space-y-4">
@@ -746,7 +894,11 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
             </p>
             <div className="h-[220px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={provinciasChart} margin={{ top: 6, right: 12, left: 4, bottom: 0 }}>
+                <BarChart
+                  key={`geo-prov-${themeKey}`}
+                  data={provinciasChart}
+                  margin={{ top: 6, right: 12, left: 4, bottom: 0 }}
+                >
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                   <XAxis
                     dataKey="provincia"
@@ -766,17 +918,37 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
                     width={72}
                   />
                   <Tooltip
-                    contentStyle={tooltipStyle}
-                    formatter={(value: unknown, name: string) => [
-                      formatPEN(Number(value), { compact: true }),
-                      name,
-                    ]}
+                    content={(props) => (
+                      <ClaChartTooltip
+                        active={props.active}
+                        payload={props.payload as never}
+                        label={props.label}
+                        isDark={isDark}
+                        valueFormatter={(v) => formatPEN(v, { compact: true })}
+                        extraRows={(items) => {
+                          const row = items[0]?.payload as { oficinas?: number; focusCreditos?: number } | undefined;
+                          if (!row) return [];
+                          return [
+                            { label: 'Oficinas', value: formatInt(row.oficinas) },
+                            {
+                              label: filters.entidadFoco,
+                              value:
+                                row.focusCreditos && row.focusCreditos > 0
+                                  ? formatPEN(row.focusCreditos, { compact: true })
+                                  : 'Sin presencia',
+                              accent: '#FDA4AF',
+                            },
+                          ];
+                        }}
+                      />
+                    )}
                   />
                   <Bar
                     dataKey="creditos"
                     name="Créditos Provincia"
                     radius={[4, 4, 0, 0]}
                     cursor="pointer"
+                    isAnimationActive={false}
                     onClick={(barData) => {
                       if (barData?.provincia) {
                         const prov = String(barData.provincia);
@@ -816,7 +988,7 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
       {/* Full National Department Table */}
       <ExecutiveTable
         title={`Resumen Nacional por Departamento (${formatPeriodoLong(filters.periodoKey)})`}
-        subtitle="Haz clic en cualquier departamento para abrir su drill-down provincial y distrital arriba"
+        subtitle="Haz clic en cualquier departamento para abrir su drill-down provincial y distrital arriba · Incluye HHI y Saldo / Oficina"
         rows={allDeptRows}
         columns={deptColumns}
         rowKey={(r) => r.departamento}

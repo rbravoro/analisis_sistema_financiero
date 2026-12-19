@@ -19,6 +19,7 @@ export interface KpiCardProps {
   polarity?: 'higher-is-better' | 'lower-is-better';
   accent?: 'default' | 'magenta' | 'cyan' | 'green';
   badgeTag?: string;
+  extraPill?: { text: string; className?: string; title?: string };
   progressPct?: number | null;
   progressLabel?: string;
 }
@@ -44,6 +45,7 @@ export function KpiCard({
   polarity = 'higher-is-better',
   accent = 'default',
   badgeTag,
+  extraPill,
   progressPct,
   progressLabel,
 }: KpiCardProps) {
@@ -79,18 +81,20 @@ export function KpiCard({
         : TrendingDown;
 
   return (
-    <div className={`cla-kpi-card ${accentClass} p-4 flex flex-col justify-between gap-2.5`}>
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-xs font-semibold uppercase tracking-wide text-[var(--cla-text-muted)] leading-snug">
+    <div className={`cla-kpi-card ${accentClass} p-4 flex flex-col justify-between gap-2.5 min-w-0`}>
+      <div className="flex items-start justify-between gap-2 min-w-0">
+        <span className="text-[11px] font-bold uppercase tracking-wide text-[var(--cla-text-muted)] leading-snug break-words">
           {label}
         </span>
         {badgeTag && (
-          <span className="cla-badge cla-badge-info shrink-0 text-[11px]">{badgeTag}</span>
+          <span className="cla-badge cla-badge-info shrink-0 text-[10px] whitespace-nowrap">
+            {badgeTag}
+          </span>
         )}
       </div>
 
-      <div>
-        <div className="text-2xl font-extrabold cla-tabular text-[var(--cla-text-heading)] tracking-tight leading-tight">
+      <div className="min-w-0">
+        <div className="text-2xl font-extrabold cla-tabular text-[var(--cla-text-heading)] tracking-tight leading-tight truncate">
           {value}
         </div>
         {sublabel && (
@@ -100,16 +104,16 @@ export function KpiCard({
 
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
         {yoyPct !== undefined && (
-          <span className={`cla-badge ${badgeClass}`}>
-            <Icon className="w-3 h-3" />
+          <span className={`cla-badge whitespace-nowrap ${badgeClass}`}>
+            <Icon className="w-3 h-3 shrink-0" />
             <span>
               {formatPercent(yoyPct, 1, true)} {yoyLabel}
             </span>
           </span>
         )}
         {yoyPct === undefined && deltaPp !== undefined && (
-          <span className={`cla-badge ${badgeClass}`}>
-            <Icon className="w-3 h-3" />
+          <span className={`cla-badge whitespace-nowrap ${badgeClass}`}>
+            <Icon className="w-3 h-3 shrink-0" />
             <span>
               {formatPP(deltaPp, 2)} {deltaPpLabel}
             </span>
@@ -117,8 +121,8 @@ export function KpiCard({
         )}
 
         {ytdPct !== undefined && ytdPct !== null && (
-          <span className={`cla-badge ${ytdBadgeClass}`}>
-            <YtdIcon className="w-3 h-3" />
+          <span className={`cla-badge whitespace-nowrap ${ytdBadgeClass}`}>
+            <YtdIcon className="w-3 h-3 shrink-0" />
             <span>
               {formatPercent(ytdPct, 1, true)} {ytdLabel}
             </span>
@@ -126,8 +130,8 @@ export function KpiCard({
         )}
 
         {ytdPct === undefined && ytdDeltaPp !== undefined && ytdDeltaPp !== null && (
-          <span className={`cla-badge ${ytdBadgeClass}`}>
-            <YtdIcon className="w-3 h-3" />
+          <span className={`cla-badge whitespace-nowrap ${ytdBadgeClass}`}>
+            <YtdIcon className="w-3 h-3 shrink-0" />
             <span>
               {formatPP(ytdDeltaPp, 2)} {ytdLabel}
             </span>
@@ -135,8 +139,17 @@ export function KpiCard({
         )}
 
         {momPct !== undefined && momPct !== null && (
-          <span className="text-xs cla-tabular text-[var(--cla-text-muted)] px-1.5 py-0.5 rounded bg-[var(--cla-bg)] border border-[var(--cla-border)]">
+          <span className="text-[11px] whitespace-nowrap cla-tabular text-[var(--cla-text-muted)] px-1.5 py-0.5 rounded bg-[var(--cla-bg)] border border-[var(--cla-border)]">
             MoM <strong className="text-[var(--cla-text)]">{formatPercent(momPct, 1, true)}</strong>
+          </span>
+        )}
+
+        {extraPill && (
+          <span
+            title={extraPill.title}
+            className={`cla-badge whitespace-nowrap text-[11px] ${extraPill.className ?? 'cla-badge-info'}`}
+          >
+            {extraPill.text}
           </span>
         )}
       </div>

@@ -16,6 +16,9 @@ export interface PeriodoOption {
 export interface EmpresaCatalogItem {
   empresa: string;
   tipo_institucion: string;
+  first_periodo_key?: number;
+  last_periodo_key?: number;
+  is_active_latest?: boolean;
 }
 
 export interface SbsCatalog {
@@ -105,6 +108,8 @@ export interface EntityComputedRow {
   creditosYoyPct: number | null;
   creditosMomPct: number | null;
   creditosYtdPct: number | null;
+  creditos3mAnnPct: number | null;
+  creditosMomentumPp: number | null;
   depositosYoyPct: number | null;
   depositosMomPct: number | null;
   depositosYtdPct: number | null;
@@ -118,9 +123,19 @@ export interface EntityComputedRow {
   shareDepositosSegmento: number;
   dolarizacionCreditos: number;
   dolarizacionDepositos: number;
+  dolarizacionGapPp: number;
+  casaPct: number;
+  casaDeltaYtdPp: number | null;
   ldr: number | null; // Creditos / Depositos (%)
+  ldrMn: number | null;
+  ldrMe: number | null;
+  brechaFondeo: number; // Depositos - Creditos (miles S/)
   creditosPorOficina: number | null;
   depositosPorOficina: number | null;
+  contribucionSegmentoYtdPp: number | null;
+  contribucionSegmentoYoyPp: number | null;
+  contribucionSistemaYtdPp: number | null;
+  contribucionSistemaYoyPp: number | null;
   isFocus: boolean;
   isPeer: boolean;
 }
@@ -133,6 +148,25 @@ export interface MultiCurrencyAmount {
   depMn: number;
   depMe: number;
   oficinas: number;
+}
+
+export interface SameOfficeCurrencyAmounts {
+  credTotal: number;
+  credMn: number;
+  credMe: number;
+  depTotal: number;
+  depMn: number;
+  depMe: number;
+}
+
+export interface SameOfficeDecomposition {
+  sameOfficesCount: number;
+  newOfficesCount: number;
+  closedOfficesCount: number;
+  sameCur: SameOfficeCurrencyAmounts;
+  sameBase: SameOfficeCurrencyAmounts;
+  newCur: SameOfficeCurrencyAmounts;
+  closedBase: SameOfficeCurrencyAmounts;
 }
 
 export interface PeriodTripleAmounts {
@@ -161,4 +195,8 @@ export interface EmpresaMercadosPayload {
   nivel: MarketLevel;
   departamentoFilter: string;
   mercados: EmpresaMarketRawRow[];
+  sameOffice?: {
+    ytd: SameOfficeDecomposition | null;
+    yoy: SameOfficeDecomposition | null;
+  };
 }

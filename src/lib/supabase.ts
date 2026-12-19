@@ -4,6 +4,7 @@ import {
   MarketLevel,
   MultiCurrencyAmount,
   PeriodTripleAmounts,
+  SameOfficeDecomposition,
   SbsCatalog,
   SbsEntidadDeptoRow,
   SbsEntidadPeriodoRow,
@@ -496,3 +497,51 @@ export async function getEmpresaMercadosAgregados(params: {
     mercados: Array.from(marketMap.values()),
   };
 }
+
+/**
+ * Obtiene la descomposición Same-Office (mismas oficinas vs aperturas vs cierres)
+ * para una entidad entre periodoKey y baseKey.
+ */
+export async function getEmpresaSameOfficeDecomposition(params: {
+  empresa: string;
+  periodoKey: number;
+  baseKey: number;
+  departamento?: string;
+}): Promise<SameOfficeDecomposition> {
+  const raw = await supabaseFetch<Record<string, unknown>>(
+    '/rest/v1/rpc/get_empresa_same_office_decomposition',
+    {
+      method: 'POST',
+      body: {
+        p_empresa: params.empresa,
+        p_periodo_key: params.periodoKey,
+        p_base_key: params.baseKey,
+        p_departamento: params.departamento ?? 'ALL',
+      },
+      revalidate: 300,
+    }
+  );
+
+  const parseAmounts = (obj: unknown) => {
+    const r = (obj ?? {}) as Record<string, unknown>;
+    return {
+      credTotal: toNum(r.credTotal),
+      credMn: toNum(r.credMn),
+      credMe: toNum(r.credMe),
+      depTotal: toNum(r.depTotal),
+      depMn: toNum(r.depMn),
+      depMe: toNum(r.depMe),
+    };
+  };
+
+  return {
+    sameOfficesCount: Number(raw.sameOfficesCount ?? 0),
+    newOfficesCount: Number(raw.newOfficesCount ?? 0),
+    closedOfficesCount: Number(raw.closedOfficesCount ?? 0),
+    sameCur: parseAmounts(raw.sameCur),
+    sameBase: parseAmounts(raw.sameBase),
+    newCur: parseAmounts(raw.newCur),
+    closedBase: parseAmounts(raw.closedBase),
+  };
+}
+
