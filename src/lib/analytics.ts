@@ -3,6 +3,8 @@ import {
   DashboardFilters,
   EmpresaMercadosPayload,
   EntityComputedRow,
+  GeoLevelSummaryResult,
+  GeoUnitAggRow,
   GrowthBase,
   MarketReference,
   MonedaFilter,
@@ -12,6 +14,7 @@ import {
   SameOfficeDecomposition,
   SbsEntidadDeptoRow,
   SbsEntidadPeriodoRow,
+  SbsGeoDetalleRow,
 } from '@/types/sbs';
 import { calcGrowthPct, formatPeriodoShort } from '@/lib/format';
 
@@ -1466,3 +1469,281 @@ export function computeDepartmentSummary(
     whiteSpaceDepartments,
   };
 }
+
+export function departmentRowToGeoUnit(d: DepartmentAggRow): GeoUnitAggRow {
+  return {
+    key: d.departamento,
+    nivel: 'departamento',
+    label: d.departamento,
+    departamento: d.departamento,
+    creditos: d.creditos,
+    depositos: d.depositos,
+    oficinas: d.oficinas,
+    creditosYoy: d.creditosYoy,
+    creditosYtd: d.creditosYtd,
+    depositosYoy: d.depositosYoy,
+    depositosYtd: d.depositosYtd,
+    shareNacionalCreditos: d.shareNacionalCreditos,
+    shareNacionalDepositos: d.shareNacionalDepositos,
+    creditosPorOficina: d.creditosPorOficina,
+    focusCreditos: d.focusCreditos,
+    focusDepositos: d.focusDepositos,
+    focusOficinas: d.focusOficinas,
+    focusShare: d.focusShareDepto,
+    focusCreditosYoy: d.focusCreditosYoy,
+    focusCreditosYtd: d.focusCreditosYtd,
+    hhiCreditos: d.hhiCreditos,
+    cr3Creditos: d.cr3Creditos,
+    segmentPeerCreditos: d.segmentPeerCreditos,
+    segmentPeerOficinas: d.segmentPeerOficinas,
+    isWhiteSpace: d.isWhiteSpace,
+    numEntidades: d.numEntidades,
+  };
+}
+
+/**
+ * Agrega en una sola pasada O(N) las métricas geográficas completas a nivel Provincial
+ * o Distrital desde mv_sbs_geo_detalle (créditos, depósitos, YTD/YoY, HHI, CR3,
+ * presencia de entidad foco y oportunidades White-Space).
+ */
+export function computeGeoLevelSummary(
+  rows: SbsGeoDetalleRow[],
+  params: {
+    nivel: 'provincia' | 'distrito';
+    periodoKey: number;
+    prevYearKey: number;
+    ytdBaseKey?: number;
+    tipoInstitucion: string;
+    entidadFoco: string;
+    moneda: MonedaFilter;
+  }
+): GeoLevelSummaryResult {
+  const { nivel, periodoKey, prevYearKey, tipoInstitucion, entidadFoco, moneda } = params;
+  const ytdBaseKey = params.ytdBaseKey ?? getComparisonPeriodKeys(periodoKey).ytdBaseKey;
+
+  const focusSegment =
+    rows.find((r) => r.periodo_key === periodoKey && r.empresa === entidadFoco)?.tipo_institucion ??
+    rows.find((r) => r.empresa === entidadFoco)?.tipo_institucion ??
+    null;
+
+  interface Bucket {
+    key: string;
+    label: string;
+    sublabel?: string;
+    departamento: string;
+    provincia?: string;
+    distrito?: string;
+    isExtranjero: boolean;
+    creditos: number;
+    depositos: number;
+    oficinas: number;
+    pyCreditos: number;
+    pyDepositos: number;
+    ytdCreditos: number;
+    ytdDepositos: number;
+    focusCreditos: number;
+    focusDepositos: number;
+    focusOficinas: number;
+    pyFocusCreditos: number;
+    ytdFocusCreditos: number;
+    segmentPeerCreditos: number;
+    segmentPeerOficinas: number;
+    empCreds: Map<string, number>;
+    entidades: Set<string>;
+  }
+
+  const buckets = new Map<string, Bucket>();
+
+  const getOrCreateBucket = (r: SbsGeoDetalleRow): Bucket => {
+    const isExt = r.departamento.toLowerCase() === 'extranjero';
+    const key = isExt
+      ? 'EXTRANJERO'
+      : nivel === 'provincia'
+        ? `${r.departamento}|||${r.provincia}`
+        : `${r.departamento}|||${r.provincia}|||${r.distrito}`;
+
+    let b = buckets.get(key);
+    if (!b) {
+      b = {
+        key,
+        label: isExt ? r.departamento : nivel === 'provincia' ? r.provincia : r.distrito,
+        sublabel: isExt
+          ? undefined
+          : nivel === 'provincia'
+            ? r.departamento
+            : `${r.provincia} · ${r.departamento}`,
+        departamento: r.departamento,
+        provincia: isExt ? undefined : r.provincia,
+        distrito: isExt || nivel === 'provincia' ? undefined : r.distrito,
+        isExtranjero: isExt,
+        creditos: 0,
+        depositos: 0,
+        oficinas: 0,
+        pyCreditos: 0,
+        pyDepositos: 0,
+        ytdCreditos: 0,
+        ytdDepositos: 0,
+        focusCreditos: 0,
+        focusDepositos: 0,
+        focusOficinas: 0,
+        pyFocusCreditos: 0,
+        ytdFocusCreditos: 0,
+        segmentPeerCreditos: 0,
+        segmentPeerOficinas: 0,
+        empCreds: new Map<string, number>(),
+        entidades: new Set<string>(),
+      };
+      buckets.set(key, b);
+    }
+    return b;
+  };
+
+  let totalCreditos = 0;
+  let totalDepositos = 0;
+  let totalOficinas = 0;
+
+  for (const r of rows) {
+    const isCur = r.periodo_key === periodoKey;
+    const isPy = r.periodo_key === prevYearKey;
+    const isYtd = r.periodo_key === ytdBaseKey;
+    if (!isCur && !isPy && !isYtd) continue;
+
+    const inScope = tipoInstitucion === 'ALL' || r.tipo_institucion === tipoInstitucion;
+    const isFocus = r.empresa === entidadFoco;
+    const isPeer = Boolean(focusSegment && r.tipo_institucion === focusSegment && !isFocus);
+
+    if (!inScope && !isFocus && !isPeer) continue;
+
+    const cred = getCreditosByMoneda(r, moneda);
+    const dep = getDepositosByMoneda(r, moneda);
+
+    // Only create buckets for units present in current period (in scope or focus entity)
+    if (isCur && (inScope || isFocus)) {
+      const b = getOrCreateBucket(r);
+      if (inScope) {
+        b.creditos += cred;
+        b.depositos += dep;
+        b.oficinas += r.num_oficinas;
+        b.entidades.add(r.empresa);
+        b.empCreds.set(r.empresa, (b.empCreds.get(r.empresa) ?? 0) + cred);
+        totalCreditos += cred;
+        totalDepositos += dep;
+        totalOficinas += r.num_oficinas;
+      }
+      if (isFocus) {
+        b.focusCreditos += cred;
+        b.focusDepositos += dep;
+        b.focusOficinas += r.num_oficinas;
+      }
+      if (isPeer) {
+        b.segmentPeerCreditos += cred;
+        b.segmentPeerOficinas += r.num_oficinas;
+      }
+    }
+  }
+
+  // Second pass: accumulate PY, YTD, and peers for already-created active buckets
+  for (const r of rows) {
+    const isCur = r.periodo_key === periodoKey;
+    const isPy = r.periodo_key === prevYearKey;
+    const isYtd = r.periodo_key === ytdBaseKey;
+    if (!isCur && !isPy && !isYtd) continue;
+
+    const isExt = r.departamento.toLowerCase() === 'extranjero';
+    const key = isExt
+      ? 'EXTRANJERO'
+      : nivel === 'provincia'
+        ? `${r.departamento}|||${r.provincia}`
+        : `${r.departamento}|||${r.provincia}|||${r.distrito}`;
+    const b = buckets.get(key);
+    if (!b) continue;
+
+    const inScope = tipoInstitucion === 'ALL' || r.tipo_institucion === tipoInstitucion;
+    const isFocus = r.empresa === entidadFoco;
+    const isPeer = Boolean(focusSegment && r.tipo_institucion === focusSegment && !isFocus);
+    const cred = getCreditosByMoneda(r, moneda);
+    const dep = getDepositosByMoneda(r, moneda);
+
+    if (isCur) {
+      // Peer rows that were not inScope (when filtering by a different tipoInstitucion) were skipped in pass 1
+      if (isPeer && !inScope) {
+        b.segmentPeerCreditos += cred;
+        b.segmentPeerOficinas += r.num_oficinas;
+      }
+    } else if (isPy) {
+      if (inScope) {
+        b.pyCreditos += cred;
+        b.pyDepositos += dep;
+      }
+      if (isFocus) {
+        b.pyFocusCreditos += cred;
+      }
+    } else if (isYtd) {
+      if (inScope) {
+        b.ytdCreditos += cred;
+        b.ytdDepositos += dep;
+      }
+      if (isFocus) {
+        b.ytdFocusCreditos += cred;
+      }
+    }
+  }
+
+  const results: GeoUnitAggRow[] = [];
+  let extranjero: GeoUnitAggRow | null = null;
+
+  for (const b of buckets.values()) {
+    const conc = calcConcentrationMetrics(Array.from(b.empCreds.values()));
+    const isWhiteSpace = !b.isExtranjero && b.focusOficinas === 0 && b.creditos > 0;
+    const row: GeoUnitAggRow = {
+      key: b.key,
+      nivel,
+      label: b.label,
+      sublabel: b.sublabel,
+      departamento: b.departamento,
+      provincia: b.provincia,
+      distrito: b.distrito,
+      creditos: b.creditos,
+      depositos: b.depositos,
+      oficinas: b.oficinas,
+      creditosYoy: calcGrowthPct(b.creditos, b.pyCreditos),
+      creditosYtd: calcGrowthPct(b.creditos, b.ytdCreditos),
+      depositosYoy: calcGrowthPct(b.depositos, b.pyDepositos),
+      depositosYtd: calcGrowthPct(b.depositos, b.ytdDepositos),
+      shareNacionalCreditos: totalCreditos > 0 ? (b.creditos / totalCreditos) * 100 : 0,
+      shareNacionalDepositos: totalDepositos > 0 ? (b.depositos / totalDepositos) * 100 : 0,
+      creditosPorOficina: b.oficinas > 0 ? b.creditos / b.oficinas : null,
+      focusCreditos: b.focusCreditos,
+      focusDepositos: b.focusDepositos,
+      focusOficinas: b.focusOficinas,
+      focusShare: b.creditos > 0 ? (b.focusCreditos / b.creditos) * 100 : 0,
+      focusCreditosYoy: calcGrowthPct(b.focusCreditos, b.pyFocusCreditos),
+      focusCreditosYtd: calcGrowthPct(b.focusCreditos, b.ytdFocusCreditos),
+      hhiCreditos: conc.hhi,
+      cr3Creditos: conc.cr3,
+      segmentPeerCreditos: b.segmentPeerCreditos,
+      segmentPeerOficinas: b.segmentPeerOficinas,
+      isWhiteSpace,
+      numEntidades: b.entidades.size,
+    };
+
+    if (b.isExtranjero) {
+      extranjero = row;
+    } else {
+      results.push(row);
+    }
+  }
+
+  results.sort((a, b) => b.creditos - a.creditos);
+  const whiteSpace = results.filter((r) => r.isWhiteSpace);
+
+  return {
+    items: results,
+    extranjero,
+    totalCreditos,
+    totalDepositos,
+    totalOficinas,
+    whiteSpace,
+  };
+}
+

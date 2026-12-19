@@ -69,7 +69,7 @@ export function formatPEN(
   const abs = Math.abs(num);
 
   if (compact) {
-    if (abs >= 1e9) return `${sign}S/ ${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e9) return `${sign}S/ ${(abs / 1e9).toFixed(2)}MM`;
     if (abs >= 1e6) return `${sign}S/ ${(abs / 1e6).toFixed(2)}M`;
     if (abs >= 1e3) return `${sign}S/ ${(abs / 1e3).toFixed(1)}K`;
   }
@@ -94,7 +94,7 @@ export function formatMillionsPEN(rawMilesValue: number | null | undefined, deci
 }
 
 /**
- * Formatea ticks de ejes numéricos evitando colisiones de redondeo (ej. "S/ 3B", "S/ 3B").
+ * Formatea ticks de ejes numéricos evitando colisiones de redondeo (ej. "S/ 3MM", "S/ 3.5MM").
  */
 export function formatAxisPEN(rawMilesValue: number): string {
   const soles = rawMilesValue * SBS_UNIT_MULTIPLIER;
@@ -108,7 +108,7 @@ export function formatAxisPEN(rawMilesValue: number): string {
     return `${sign}S/ ${formatted}${suffix}`;
   };
 
-  if (abs >= 1e9) return formatScaled(abs / 1e9, 'B');
+  if (abs >= 1e9) return formatScaled(abs / 1e9, 'MM');
   if (abs >= 1e6) return formatScaled(abs / 1e6, 'M');
   if (abs >= 1e3) return formatScaled(abs / 1e3, 'K');
   return `${sign}S/ ${Math.round(abs)}`;

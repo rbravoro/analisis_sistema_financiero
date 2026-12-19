@@ -61,7 +61,7 @@ const METRICS_GLOSSARY = [
   },
   {
     name: 'Radar White-Space (Plazas sin Presencia)',
-    formula: 'Departamentos donde el mercado opera con volumen pero la entidad foco tiene 0 oficinas',
+    formula: 'Plazas (departamentos, provincias o distritos) con volumen donde la entidad foco tiene 0 oficinas',
     note: 'Prioriza oportunidades territoriales contrastando volumen de mercado, crecimiento y presencia de pares.',
   },
 ];
@@ -127,7 +127,7 @@ export function MethodologyModal({
               Información oficial publicada por la <strong>SBS (Superintendencia de Banca, Seguros y AFP)</strong> a
               nivel de oficina (<code>Codigo_Oficina</code>) y ubicación geográfica (Departamento, Provincia, Distrito).
               Los reportes originales se expresan en <strong>miles de Soles (S/ 000)</strong> y el dashboard los
-              convierte automáticamente a Soles completos (abreviados en K / M / B en tarjetas y ejes). Los nombres con
+              convierte automáticamente a Soles completos (abreviados en K / M / MM para miles, millones y miles de millones en tarjetas y ejes). Los nombres con
               variaciones tipográficas SBS (ej. <code>ICBC PERU BANK S,A,</code> o <code>INFINANCE XP*</code>) se
               normalizan en las vistas SQL para asegurar continuidad histórica.
             </p>

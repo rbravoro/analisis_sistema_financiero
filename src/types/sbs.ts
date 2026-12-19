@@ -200,3 +200,56 @@ export interface EmpresaMercadosPayload {
     yoy: SameOfficeDecomposition | null;
   };
 }
+
+export interface GeoUnitAggRow {
+  key: string;
+  nivel: MarketLevel;
+  label: string;
+  sublabel?: string;
+  departamento: string;
+  provincia?: string;
+  distrito?: string;
+  creditos: number;
+  depositos: number;
+  oficinas: number;
+  creditosYoy: number | null;
+  creditosYtd: number | null;
+  depositosYoy: number | null;
+  depositosYtd: number | null;
+  shareNacionalCreditos: number;
+  shareNacionalDepositos: number;
+  creditosPorOficina: number | null;
+  focusCreditos: number;
+  focusDepositos: number;
+  focusOficinas: number;
+  focusShare: number;
+  focusCreditosYoy: number | null;
+  focusCreditosYtd: number | null;
+  hhiCreditos: number;
+  cr3Creditos: number;
+  segmentPeerCreditos: number;
+  segmentPeerOficinas: number;
+  isWhiteSpace: boolean;
+  numEntidades: number;
+}
+
+export interface GeoLevelSummaryResult {
+  items: GeoUnitAggRow[];
+  extranjero: GeoUnitAggRow | null;
+  totalCreditos: number;
+  totalDepositos: number;
+  totalOficinas: number;
+  whiteSpace: GeoUnitAggRow[];
+}
+
+export interface GeoNivelApiPayload {
+  periodoKey: number;
+  prevYearKey: number;
+  ytdBaseKey: number;
+  tipoInstitucion: string;
+  entidadFoco: string;
+  moneda: MonedaFilter;
+  provincias: GeoLevelSummaryResult;
+  distritos: GeoLevelSummaryResult;
+}
+

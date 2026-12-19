@@ -235,6 +235,41 @@ export async function getGeoDrilldownRows(params: {
   }));
 }
 
+export async function getGeoDetalleForPeriods(
+  periodoKeys: number[],
+  departamento?: string
+): Promise<SbsGeoDetalleRow[]> {
+  if (!periodoKeys.length) return [];
+  const uniqueKeys = Array.from(new Set(periodoKeys));
+  const query: Record<string, string> = {
+    select:
+      'periodo_anio,periodo_mes,periodo_key,tipo_institucion,empresa,departamento,provincia,distrito,num_oficinas,total_depositos_mn,total_depositos_me,total_depositos,creditos_directos_mn,creditos_directos_me,total_creditos_directos',
+    periodo_key: `in.(${uniqueKeys.join(',')})`,
+    order: 'departamento.asc,provincia.asc,distrito.asc,empresa.asc',
+  };
+  if (departamento && departamento !== 'ALL') {
+    query.departamento = `eq.${departamento}`;
+  }
+  const rows = await fetchAllRows<Record<string, unknown>>('mv_sbs_geo_detalle', query);
+  return rows.map((r) => ({
+    periodo_anio: Number(r.periodo_anio),
+    periodo_mes: Number(r.periodo_mes),
+    periodo_key: Number(r.periodo_key),
+    tipo_institucion: String(r.tipo_institucion ?? ''),
+    empresa: String(r.empresa ?? ''),
+    departamento: String(r.departamento ?? ''),
+    provincia: String(r.provincia ?? ''),
+    distrito: String(r.distrito ?? ''),
+    num_oficinas: Number(r.num_oficinas ?? 0),
+    total_depositos_mn: toNum(r.total_depositos_mn),
+    total_depositos_me: toNum(r.total_depositos_me),
+    total_depositos: toNum(r.total_depositos),
+    creditos_directos_mn: toNum(r.creditos_directos_mn),
+    creditos_directos_me: toNum(r.creditos_directos_me),
+    total_creditos_directos: toNum(r.total_creditos_directos),
+  }));
+}
+
 function emptyMultiCurrency(): MultiCurrencyAmount {
   return {
     credTotal: 0,

@@ -6,7 +6,7 @@ Dashboard ejecutivo construido en **Next.js (App Router) + TypeScript + Tailwind
 1. **Panorama del Sistema**: KPIs ejecutivos (Créditos Directos, Depósitos Totales, YoY/MoM/YTD, Market Share de la entidad foco y productividad por oficina), evolución temporal, crecimiento YoY por segmento y tabla ordenable con exportación CSV (UTF-8 BOM).
 2. **Benchmarking Competitivo**: Comparativa de **CRAC LOS ANDES** (o cualquier entidad foco seleccionable) frente a sus pares del segmento o un grupo personalizado — trayectoria indexada Base 100 / YoY %, evolución de cuota de mercado y matriz Crecimiento YoY vs Productividad por Oficina.
 3. **Fondeo y Dolarización**: Estructura de depósitos (Vista / Ahorro / Plazo), evolución de dolarización (% ME en créditos y depósitos) y ratio Créditos / Depósitos (LDR).
-4. **Cobertura Geográfica**: Mapa coroplético interactivo del Perú (24 departamentos + Callao + indicador Extranjero), ranking regional y **drill-down interactivo Departamento → Provincia → Distrito**.
+4. **Cobertura Geográfica**: Selector de **Nivel Geográfico** (**Departamental**, **Provincial** o **Distrital**) con mapa coroplético interactivo del Perú, zoom regional, radar White-Space, ranking por plaza y drill-down interactivo hasta el detalle de entidades competidoras.
 
 ## Configuración de Supabase
 1. Ejecutar [supabase/migrations/001_dashboard_views.sql](supabase/migrations/001_dashboard_views.sql) en el **SQL Editor** de Supabase (crea los permisos de `service_role`, índices, 3 vistas materializadas y funciones RPC `get_sbs_catalog()` y `refresh_sbs_dashboard_views()`).
