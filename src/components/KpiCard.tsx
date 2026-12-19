@@ -14,11 +14,19 @@ export interface KpiCardProps {
   deltaPpLabel?: string;
   momPct?: number | null;
   ytdPct?: number | null;
+  ytdDeltaPp?: number | null;
+  ytdLabel?: string;
   polarity?: 'higher-is-better' | 'lower-is-better';
   accent?: 'default' | 'magenta' | 'cyan' | 'green';
   badgeTag?: string;
   progressPct?: number | null;
   progressLabel?: string;
+}
+
+function getBadgeClass(status: 'success' | 'danger' | 'info') {
+  if (status === 'success') return 'cla-badge-success';
+  if (status === 'danger') return 'cla-badge-danger';
+  return 'cla-badge-info';
 }
 
 export function KpiCard({
@@ -31,6 +39,8 @@ export function KpiCard({
   deltaPpLabel = 'YoY',
   momPct,
   ytdPct,
+  ytdDeltaPp,
+  ytdLabel = 'vs Dic 25',
   polarity = 'higher-is-better',
   accent = 'default',
   badgeTag,
@@ -47,18 +57,24 @@ export function KpiCard({
           : '';
 
   const primaryDelta = yoyPct !== undefined ? yoyPct : deltaPp;
-  const status = getKpiDeltaStatus(primaryDelta, polarity);
-  const badgeClass =
-    status === 'success'
-      ? 'cla-badge-success'
-      : status === 'danger'
-        ? 'cla-badge-danger'
-        : 'cla-badge-info';
+  const primaryStatus = getKpiDeltaStatus(primaryDelta, polarity);
+  const badgeClass = getBadgeClass(primaryStatus);
+
+  const ytdMetric = ytdPct !== undefined ? ytdPct : ytdDeltaPp;
+  const ytdStatus = getKpiDeltaStatus(ytdMetric, polarity);
+  const ytdBadgeClass = getBadgeClass(ytdStatus);
 
   const Icon =
     primaryDelta === null || primaryDelta === undefined || Math.abs(primaryDelta) < 0.005
       ? Minus
       : primaryDelta > 0
+        ? TrendingUp
+        : TrendingDown;
+
+  const YtdIcon =
+    ytdMetric === null || ytdMetric === undefined || Math.abs(ytdMetric) < 0.005
+      ? Minus
+      : ytdMetric > 0
         ? TrendingUp
         : TrendingDown;
 
@@ -100,15 +116,27 @@ export function KpiCard({
           </span>
         )}
 
-        {momPct !== undefined && momPct !== null && (
-          <span className="text-xs cla-tabular text-[var(--cla-text-muted)] px-1.5 py-0.5 rounded bg-[var(--cla-bg)] border border-[var(--cla-border)]">
-            MoM <strong className="text-[var(--cla-text)]">{formatPercent(momPct, 1, true)}</strong>
+        {ytdPct !== undefined && ytdPct !== null && (
+          <span className={`cla-badge ${ytdBadgeClass}`}>
+            <YtdIcon className="w-3 h-3" />
+            <span>
+              {formatPercent(ytdPct, 1, true)} {ytdLabel}
+            </span>
           </span>
         )}
 
-        {ytdPct !== undefined && ytdPct !== null && (
+        {ytdPct === undefined && ytdDeltaPp !== undefined && ytdDeltaPp !== null && (
+          <span className={`cla-badge ${ytdBadgeClass}`}>
+            <YtdIcon className="w-3 h-3" />
+            <span>
+              {formatPP(ytdDeltaPp, 2)} {ytdLabel}
+            </span>
+          </span>
+        )}
+
+        {momPct !== undefined && momPct !== null && (
           <span className="text-xs cla-tabular text-[var(--cla-text-muted)] px-1.5 py-0.5 rounded bg-[var(--cla-bg)] border border-[var(--cla-border)]">
-            YTD <strong className="text-[var(--cla-text)]">{formatPercent(ytdPct, 1, true)}</strong>
+            MoM <strong className="text-[var(--cla-text)]">{formatPercent(momPct, 1, true)}</strong>
           </span>
         )}
       </div>

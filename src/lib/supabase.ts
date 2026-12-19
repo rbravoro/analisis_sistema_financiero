@@ -1,4 +1,14 @@
-import { SbsCatalog, SbsEntidadDeptoRow, SbsEntidadPeriodoRow, SbsGeoDetalleRow } from '@/types/sbs';
+import {
+  EmpresaMarketRawRow,
+  EmpresaMercadosPayload,
+  MarketLevel,
+  MultiCurrencyAmount,
+  PeriodTripleAmounts,
+  SbsCatalog,
+  SbsEntidadDeptoRow,
+  SbsEntidadPeriodoRow,
+  SbsGeoDetalleRow,
+} from '@/types/sbs';
 
 function getSupabaseConfig() {
   const url = process.env.SUPABASE_URL;
@@ -40,22 +50,22 @@ async function supabaseFetch<T>(
 
 /**
  * Pagina automáticamente consultas PostgREST para superar el límite por defecto de 1,000 filas.
+ * Lee el total desde Content-Range en la página 0 y descarga páginas restantes en paralelo.
  */
 async function fetchAllRows<T>(table: string, queryParams: Record<string, string>, pageSize = 1000): Promise<T[]> {
   const { url, key } = getSupabaseConfig();
-  const all: T[] = [];
-  let offset = 0;
+  const params = new URLSearchParams(queryParams);
+  const endpoint = `${url}/rest/v1/${table}?${params.toString()}`;
 
-  while (true) {
-    const params = new URLSearchParams(queryParams);
-    const res = await fetch(`${url}/rest/v1/${table}?${params.toString()}`, {
+  const fetchPage = async (offset: number, withCount: boolean) => {
+    const res = await fetch(endpoint, {
       method: 'GET',
       headers: {
         apikey: key,
         Authorization: `Bearer ${key}`,
         Accept: 'application/json',
         Range: `${offset}-${offset + pageSize - 1}`,
-        Prefer: 'count=exact',
+        ...(withCount ? { Prefer: 'count=exact' } : {}),
       },
       next: { revalidate: 300 },
     });
@@ -66,14 +76,52 @@ async function fetchAllRows<T>(table: string, queryParams: Record<string, string
     }
 
     const batch = (await res.json()) as T[];
-    all.push(...batch);
+    const contentRange = res.headers.get('content-range');
+    return { batch, contentRange };
+  };
 
+  const first = await fetchPage(0, true);
+  if (first.batch.length < pageSize) {
+    return first.batch;
+  }
+
+  const all: T[] = [...first.batch];
+  const match = first.contentRange?.match(/\/(\d+)$/);
+  const totalCount = match ? Math.min(Number(match[1]), 50000) : null;
+
+  if (totalCount !== null && totalCount > pageSize) {
+    const offsets: number[] = [];
+    for (let off = pageSize; off < totalCount; off += pageSize) {
+      offsets.push(off);
+    }
+
+    // Fetch in bounded parallel chunks to stay responsive and gentle on PostgREST
+    const concurrency = 6;
+    for (let i = 0; i < offsets.length; i += concurrency) {
+      const slice = offsets.slice(i, i + concurrency);
+      const pages = await Promise.all(slice.map((off) => fetchPage(off, false)));
+      for (const page of pages) {
+        all.push(...page.batch);
+      }
+    }
+    return all;
+  }
+
+  // Sequential fallback if total count is unavailable
+  let offset = pageSize;
+  while (offset <= 50000) {
+    const { batch } = await fetchPage(offset, false);
+    all.push(...batch);
     if (batch.length < pageSize) break;
     offset += pageSize;
-    if (offset > 50000) break; // safety guard
   }
 
   return all;
+}
+
+function formatPostgrestIn(values: string[]): string {
+  const escaped = values.map((v) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
+  return `in.(${escaped.join(',')})`;
 }
 
 function toNum(v: unknown): number {
@@ -184,4 +232,267 @@ export async function getGeoDrilldownRows(params: {
     creditos_directos_me: toNum(r.creditos_directos_me),
     total_creditos_directos: toNum(r.total_creditos_directos),
   }));
+}
+
+function emptyMultiCurrency(): MultiCurrencyAmount {
+  return {
+    credTotal: 0,
+    credMn: 0,
+    credMe: 0,
+    depTotal: 0,
+    depMn: 0,
+    depMe: 0,
+    oficinas: 0,
+  };
+}
+
+function emptyTriple(): PeriodTripleAmounts {
+  return {
+    cur: emptyMultiCurrency(),
+    ytd: emptyMultiCurrency(),
+    py: emptyMultiCurrency(),
+  };
+}
+
+function addRawToAmount(target: MultiCurrencyAmount, r: Record<string, unknown>) {
+  target.credTotal += toNum(r.total_creditos_directos);
+  target.credMn += toNum(r.creditos_directos_mn);
+  target.credMe += toNum(r.creditos_directos_me);
+  target.depTotal += toNum(r.total_depositos);
+  target.depMn += toNum(r.total_depositos_mn);
+  target.depMe += toNum(r.total_depositos_me);
+  target.oficinas += Number(r.num_oficinas ?? 0);
+}
+
+function accumulateTriple(
+  triple: PeriodTripleAmounts,
+  r: Record<string, unknown>,
+  periodoKey: number,
+  ytdBaseKey: number,
+  prevYearKey: number
+) {
+  const pk = Number(r.periodo_key);
+  if (pk === periodoKey) addRawToAmount(triple.cur, r);
+  if (pk === ytdBaseKey) addRawToAmount(triple.ytd, r);
+  if (pk === prevYearKey) addRawToAmount(triple.py, r);
+}
+
+function formatMarketLabel(
+  nivel: MarketLevel,
+  departamento: string,
+  provincia?: string,
+  distrito?: string
+): string {
+  if (nivel === 'departamento') return departamento;
+  if (nivel === 'provincia') {
+    const prov = provincia ?? 'SIN ESPECIFICAR';
+    return prov.toLowerCase() === departamento.toLowerCase() ? prov : `${prov} (${departamento})`;
+  }
+  const prov = provincia ?? 'SIN ESPECIFICAR';
+  const dist = distrito ?? 'SIN ESPECIFICAR';
+  return dist.toLowerCase() === prov.toLowerCase() ? `${dist} (${departamento})` : `${dist} · ${prov}`;
+}
+
+/**
+ * Agrega en el servidor el desempeño geográfico de una empresa frente al Sistema Total
+ * y su mismo Tipo de Empresa, para nivel Departamento, Provincia o Distrito.
+ * Incluye la unión de mercados presentes en periodoKey, ytdBaseKey (Dic anterior) o prevYearKey.
+ */
+export async function getEmpresaMercadosAgregados(params: {
+  empresa: string;
+  periodoKey: number;
+  ytdBaseKey: number;
+  prevYearKey: number;
+  nivel: MarketLevel;
+  departamento?: string;
+}): Promise<EmpresaMercadosPayload> {
+  const { empresa, periodoKey, ytdBaseKey, prevYearKey, nivel, departamento = 'ALL' } = params;
+  const uniqueKeys = Array.from(new Set([periodoKey, ytdBaseKey, prevYearKey]));
+  const periodFilter = `in.(${uniqueKeys.join(',')})`;
+
+  const baseSelect =
+    'periodo_key,tipo_institucion,empresa,departamento,num_oficinas,total_depositos_mn,total_depositos_me,total_depositos,creditos_directos_mn,creditos_directos_me,total_creditos_directos';
+
+  if (nivel === 'departamento') {
+    const query: Record<string, string> = {
+      select: baseSelect,
+      periodo_key: periodFilter,
+      order: 'departamento.asc,periodo_key.asc',
+    };
+    if (departamento !== 'ALL') {
+      query.departamento = `eq.${departamento}`;
+    }
+
+    const rows = await fetchAllRows<Record<string, unknown>>('mv_sbs_entidad_periodo_depto', query);
+
+    let tipoInstitucion = '';
+    const activeDeptos = new Set<string>();
+    for (const r of rows) {
+      if (String(r.empresa ?? '') === empresa) {
+        const dep = String(r.departamento ?? '');
+        const hasActivity =
+          toNum(r.total_creditos_directos) > 0 ||
+          toNum(r.total_depositos) > 0 ||
+          Number(r.num_oficinas ?? 0) > 0;
+        if (hasActivity) activeDeptos.add(dep);
+        if (!tipoInstitucion || Number(r.periodo_key) === periodoKey) {
+          tipoInstitucion = String(r.tipo_institucion ?? tipoInstitucion);
+        }
+      }
+    }
+
+    const marketMap = new Map<string, EmpresaMarketRawRow>();
+    for (const dep of Array.from(activeDeptos).sort()) {
+      marketMap.set(dep, {
+        key: dep,
+        label: dep,
+        departamento: dep,
+        empresa: emptyTriple(),
+        sistema: emptyTriple(),
+        segmento: emptyTriple(),
+      });
+    }
+
+    for (const r of rows) {
+      const dep = String(r.departamento ?? '');
+      const bucket = marketMap.get(dep);
+      if (!bucket) continue;
+
+      accumulateTriple(bucket.sistema, r, periodoKey, ytdBaseKey, prevYearKey);
+      if (tipoInstitucion && String(r.tipo_institucion ?? '') === tipoInstitucion) {
+        accumulateTriple(bucket.segmento, r, periodoKey, ytdBaseKey, prevYearKey);
+      }
+      if (String(r.empresa ?? '') === empresa) {
+        accumulateTriple(bucket.empresa, r, periodoKey, ytdBaseKey, prevYearKey);
+      }
+    }
+
+    return {
+      empresa,
+      tipoInstitucion,
+      periodoKey,
+      ytdBaseKey,
+      prevYearKey,
+      nivel,
+      departamentoFilter: departamento,
+      mercados: Array.from(marketMap.values()),
+    };
+  }
+
+  // Nivel Provincia o Distrito: consultar primero filas propias de la empresa en mv_sbs_geo_detalle
+  const geoSelect = `${baseSelect},provincia,distrito`;
+  const companyQuery: Record<string, string> = {
+    select: geoSelect,
+    periodo_key: periodFilter,
+    empresa: `eq.${empresa}`,
+    order: 'departamento.asc,provincia.asc,distrito.asc',
+  };
+  if (departamento !== 'ALL') {
+    companyQuery.departamento = `eq.${departamento}`;
+  }
+
+  const companyRows = await fetchAllRows<Record<string, unknown>>('mv_sbs_geo_detalle', companyQuery);
+  if (companyRows.length === 0) {
+    return {
+      empresa,
+      tipoInstitucion: '',
+      periodoKey,
+      ytdBaseKey,
+      prevYearKey,
+      nivel,
+      departamentoFilter: departamento,
+      mercados: [],
+    };
+  }
+
+  let tipoInstitucion = '';
+  const companyDeptos = new Set<string>();
+  const marketMap = new Map<string, EmpresaMarketRawRow>();
+
+  const buildKey = (dep: string, prov: string, dist: string) =>
+    nivel === 'provincia' ? `${dep}|||${prov}` : `${dep}|||${prov}|||${dist}`;
+
+  for (const r of companyRows) {
+    const dep = String(r.departamento ?? '');
+    const prov = String(r.provincia ?? '');
+    const dist = String(r.distrito ?? '');
+    const hasActivity =
+      toNum(r.total_creditos_directos) > 0 ||
+      toNum(r.total_depositos) > 0 ||
+      Number(r.num_oficinas ?? 0) > 0;
+    if (!hasActivity) continue;
+
+    if (!tipoInstitucion || Number(r.periodo_key) === periodoKey) {
+      tipoInstitucion = String(r.tipo_institucion ?? tipoInstitucion);
+    }
+
+    companyDeptos.add(dep);
+    const key = buildKey(dep, prov, dist);
+    if (!marketMap.has(key)) {
+      marketMap.set(key, {
+        key,
+        label: formatMarketLabel(nivel, dep, prov, dist),
+        departamento: dep,
+        provincia: prov,
+        ...(nivel === 'distrito' ? { distrito: dist } : {}),
+        empresa: emptyTriple(),
+        sistema: emptyTriple(),
+        segmento: emptyTriple(),
+      });
+    }
+  }
+
+  if (marketMap.size === 0) {
+    return {
+      empresa,
+      tipoInstitucion,
+      periodoKey,
+      ytdBaseKey,
+      prevYearKey,
+      nivel,
+      departamentoFilter: departamento,
+      mercados: [],
+    };
+  }
+
+  // Consultar filas del mercado únicamente para los departamentos donde opera la empresa
+  const marketQuery: Record<string, string> = {
+    select: geoSelect,
+    periodo_key: periodFilter,
+    order: 'departamento.asc,provincia.asc,distrito.asc',
+  };
+  if (departamento !== 'ALL') {
+    marketQuery.departamento = `eq.${departamento}`;
+  } else if (companyDeptos.size <= 20) {
+    marketQuery.departamento = formatPostgrestIn(Array.from(companyDeptos).sort());
+  }
+
+  const allMarketRows = await fetchAllRows<Record<string, unknown>>('mv_sbs_geo_detalle', marketQuery);
+
+  for (const r of allMarketRows) {
+    const dep = String(r.departamento ?? '');
+    const prov = String(r.provincia ?? '');
+    const dist = String(r.distrito ?? '');
+    const bucket = marketMap.get(buildKey(dep, prov, dist));
+    if (!bucket) continue;
+
+    accumulateTriple(bucket.sistema, r, periodoKey, ytdBaseKey, prevYearKey);
+    if (tipoInstitucion && String(r.tipo_institucion ?? '') === tipoInstitucion) {
+      accumulateTriple(bucket.segmento, r, periodoKey, ytdBaseKey, prevYearKey);
+    }
+    if (String(r.empresa ?? '') === empresa) {
+      accumulateTriple(bucket.empresa, r, periodoKey, ytdBaseKey, prevYearKey);
+    }
+  }
+
+  return {
+    empresa,
+    tipoInstitucion,
+    periodoKey,
+    ytdBaseKey,
+    prevYearKey,
+    nivel,
+    departamentoFilter: departamento,
+    mercados: Array.from(marketMap.values()),
+  };
 }

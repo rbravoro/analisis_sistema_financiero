@@ -9,7 +9,7 @@ import peruTopoRaw from '@/data/peru-departments.json';
 import { DepartmentAggRow } from '@/lib/analytics';
 import { formatInt, formatPEN, formatPercent } from '@/lib/format';
 
-export type MapMetric = 'creditos' | 'depositos' | 'creditosYoy' | 'focusShare' | 'oficinas';
+export type MapMetric = 'creditos' | 'depositos' | 'creditosYtd' | 'creditosYoy' | 'focusShare' | 'oficinas';
 
 interface PeruChoroplethMapProps {
   departments: DepartmentAggRow[];
@@ -19,16 +19,9 @@ interface PeruChoroplethMapProps {
   metric: MapMetric;
   onChangeMetric: (m: MapMetric) => void;
   entidadFoco: string;
+  ytdBaseLabel?: string;
   isDark: boolean;
 }
-
-const METRIC_OPTIONS: { id: MapMetric; label: string }[] = [
-  { id: 'creditos', label: 'Créditos' },
-  { id: 'depositos', label: 'Depósitos' },
-  { id: 'creditosYoy', label: 'YoY %' },
-  { id: 'focusShare', label: 'Share Foco' },
-  { id: 'oficinas', label: 'Oficinas' },
-];
 
 function normalizeKey(s: string) {
   return s
@@ -72,9 +65,22 @@ export function PeruChoroplethMap({
   metric,
   onChangeMetric,
   entidadFoco,
+  ytdBaseLabel = 'Dic 25',
   isDark,
 }: PeruChoroplethMapProps) {
   const [hovered, setHovered] = useState<{ dep: DepartmentAggRow; x: number; y: number } | null>(null);
+
+  const metricOptions: { id: MapMetric; label: string }[] = useMemo(
+    () => [
+      { id: 'creditos', label: 'Créditos' },
+      { id: 'depositos', label: 'Depósitos' },
+      { id: 'creditosYtd', label: `vs ${ytdBaseLabel}` },
+      { id: 'creditosYoy', label: 'YoY %' },
+      { id: 'focusShare', label: 'Share Foco' },
+      { id: 'oficinas', label: 'Oficinas' },
+    ],
+    [ytdBaseLabel]
+  );
 
   const deptByNorm = useMemo(() => {
     const map = new Map<string, DepartmentAggRow>();
@@ -117,7 +123,7 @@ export function PeruChoroplethMap({
 
   // Use log/quantile scaling for volume so Lima doesn't wash out the rest of Peru
   const maxVal = useMemo(() => {
-    if (metric === 'creditosYoy') return 1;
+    if (metric === 'creditosYoy' || metric === 'creditosYtd') return 1;
     const vals = departments.map((d) => {
       if (metric === 'creditos') return d.creditos;
       if (metric === 'depositos') return d.depositos;
@@ -129,6 +135,7 @@ export function PeruChoroplethMap({
 
   const getFill = (row: DepartmentAggRow | undefined) => {
     if (!row) return isDark ? '#1E293B' : '#E2E8F0';
+    if (metric === 'creditosYtd') return colorForYoY(row.creditosYtd, isDark);
     if (metric === 'creditosYoy') return colorForYoY(row.creditosYoy, isDark);
     if (metric === 'focusShare') {
       if (row.focusCreditos <= 0) return isDark ? '#162235' : '#F1F5F9';
@@ -143,6 +150,7 @@ export function PeruChoroplethMap({
   };
 
   const callaoRow = deptByNorm.get('CALLAO');
+  const isGrowthMetric = metric === 'creditosYoy' || metric === 'creditosYtd';
 
   return (
     <div className="cla-card p-4 flex flex-col h-full">
@@ -156,7 +164,7 @@ export function PeruChoroplethMap({
           </p>
         </div>
         <div className="flex flex-wrap gap-1">
-          {METRIC_OPTIONS.map((opt) => (
+          {metricOptions.map((opt) => (
             <button
               key={opt.id}
               type="button"
@@ -254,7 +262,7 @@ export function PeruChoroplethMap({
 
           {/* Color scale legend */}
           <div className="flex items-center gap-1.5 text-[11px] text-[var(--cla-text-muted)]">
-            {metric === 'creditosYoy' ? (
+            {isGrowthMetric ? (
               <>
                 <span className="inline-block w-3 h-2.5 rounded-sm bg-[#FA1C71]" />
                 <span>&lt;-6%</span>
@@ -285,7 +293,7 @@ export function PeruChoroplethMap({
         {/* Floating hover tooltip */}
         {hovered && (
           <div
-            className="pointer-events-none absolute z-30 rounded-lg border border-[var(--cla-cyan)] bg-[#003462] text-white px-3 py-2.5 shadow-xl text-xs w-60"
+            className="pointer-events-none absolute z-30 rounded-lg border border-[var(--cla-cyan)] bg-[#003462] text-white px-3 py-2.5 shadow-xl text-xs w-64"
             style={{
               left: Math.min(Math.max(10, hovered.x + 14), 220),
               top: Math.max(8, hovered.y - 20),
@@ -303,7 +311,17 @@ export function PeruChoroplethMap({
                 <span className="font-semibold">{formatPEN(hovered.dep.creditos, { compact: true })}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-sky-200">Crec. YoY:</span>
+                <span className="text-sky-200">Crec. vs {ytdBaseLabel}:</span>
+                <span
+                  className={`font-semibold ${
+                    (hovered.dep.creditosYtd ?? 0) >= 0 ? 'text-emerald-300' : 'text-pink-300'
+                  }`}
+                >
+                  {formatPercent(hovered.dep.creditosYtd, 1, true)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-sky-200">Crec. YoY 12M:</span>
                 <span
                   className={`font-semibold ${
                     (hovered.dep.creditosYoy ?? 0) >= 0 ? 'text-emerald-300' : 'text-pink-300'

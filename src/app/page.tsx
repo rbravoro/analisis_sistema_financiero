@@ -18,13 +18,12 @@ export default async function HomePage() {
       <div className="min-h-screen bg-[var(--cla-bg)] flex items-center justify-center p-6">
         <div className="cla-card max-w-xl w-full p-6 border-t-4 border-[var(--cla-magenta)] space-y-3">
           <div className="flex items-center gap-3">
-            <img src="/img/cla-logo.png" alt="Los Andes" className="h-9 w-auto" />
             <div>
               <h1 className="text-base font-extrabold text-[var(--cla-navy)]">
                 Error de Conexión con Supabase
               </h1>
               <p className="text-xs text-[var(--cla-text-muted)]">
-                Dashboard del Sistema Financiero Peruano · Formato CLA
+                Dashboard del Sistema Financiero Peruano · Inteligencia de Mercado SBS
               </p>
             </div>
           </div>

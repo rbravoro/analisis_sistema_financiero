@@ -3,9 +3,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  Building2,
   Globe2,
   Landmark,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   RotateCcw,
   SlidersHorizontal,
   Sun,
@@ -22,6 +25,7 @@ import { computeDashboardData } from '@/lib/analytics';
 import { formatPeriodoLong, monedaLabel } from '@/lib/format';
 import { FilterSidebar } from '@/components/FilterSidebar';
 import { PanoramaTab } from '@/components/tabs/PanoramaTab';
+import { AnalisisEmpresaTab } from '@/components/tabs/AnalisisEmpresaTab';
 import { BenchmarkingTab } from '@/components/tabs/BenchmarkingTab';
 import { FondeoTab } from '@/components/tabs/FondeoTab';
 import { GeografiaTab } from '@/components/tabs/GeografiaTab';
@@ -44,6 +48,7 @@ function resolveDefaultFocus(catalog: SbsCatalog): string {
 
 const TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'panorama', label: 'Panorama del Sistema', icon: BarChart3 },
+  { id: 'empresa', label: 'Análisis por Empresa', icon: Building2 },
   { id: 'benchmarking', label: 'Benchmarking Competitivo', icon: TrendingUp },
   { id: 'fondeo', label: 'Fondeo y Dolarización', icon: Landmark },
   { id: 'geografia', label: 'Cobertura Geográfica', icon: Globe2 },
@@ -69,7 +74,7 @@ export function DashboardClient({ catalog, nacionalRows }: DashboardClientProps)
   const [filters, setFilters] = useState<DashboardFilters>(initialFilters);
   const [activeTab, setActiveTab] = useState<TabId>('panorama');
   const [isDark, setIsDark] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   // Cached department-level rows when global Departamento filter != ALL
@@ -130,33 +135,37 @@ export function DashboardClient({ catalog, nacionalRows }: DashboardClientProps)
     setFilters(initialFilters);
   };
 
-  const hasNonDefaultFilters =
-    filters.periodoKey !== initialFilters.periodoKey ||
-    filters.rango !== initialFilters.rango ||
-    filters.tipoInstitucion !== 'ALL' ||
-    filters.entidadFoco !== defaultFocus ||
-    filters.pares.length > 0 ||
-    filters.departamento !== 'ALL' ||
-    filters.moneda !== 'TOTAL';
+  const handleInspectCompany = (empresa: string) => {
+    handleFilterChange({ entidadFoco: empresa, pares: [] });
+    setActiveTab('empresa');
+  };
+
+  const activeFilterCount =
+    (filters.periodoKey !== initialFilters.periodoKey ? 1 : 0) +
+    (filters.rango !== initialFilters.rango ? 1 : 0) +
+    (filters.tipoInstitucion !== 'ALL' ? 1 : 0) +
+    (filters.entidadFoco !== defaultFocus ? 1 : 0) +
+    (filters.pares.length > 0 ? 1 : 0) +
+    (filters.departamento !== 'ALL' ? 1 : 0) +
+    (filters.moneda !== 'TOTAL' ? 1 : 0);
+
+  const hasNonDefaultFilters = activeFilterCount > 0;
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--cla-bg)] text-[var(--cla-text)]">
       {/* Official CLA Corporate Header */}
       <header className="cla-header sticky top-0 z-30">
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <img
-              src="/img/cla-logo-white.png"
-              alt="Los Andes"
-              className="h-9 sm:h-10 w-auto shrink-0 object-contain"
-            />
-            <div className="h-7 w-px bg-white/30 hidden sm:block shrink-0" />
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+              <Landmark className="w-5 h-5 text-white" />
+            </div>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base lg:text-lg font-extrabold tracking-tight text-white truncate">
                 Crecimiento del Sistema Financiero Peruano
               </h1>
               <p className="text-[11px] sm:text-xs text-sky-100/90 truncate">
-                Inteligencia de Mercado y Benchmarking SBS · Plataforma de Datos Los Andes
+                Inteligencia de Mercado y Benchmarking SBS
               </p>
             </div>
           </div>
@@ -179,13 +188,44 @@ export function DashboardClient({ catalog, nacionalRows }: DashboardClientProps)
               </button>
             )}
 
+            {/* Desktop filter visibility toggle (hides sidebar to 0px) */}
+            <button
+              type="button"
+              onClick={() => setSidebarHidden((h) => !h)}
+              title={sidebarHidden ? 'Mostrar barra de filtros' : 'Ocultar barra de filtros'}
+              aria-expanded={!sidebarHidden}
+              className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer border ${
+                sidebarHidden
+                  ? 'bg-[#00C8FF]/25 border-[#00C8FF] text-white hover:bg-[#00C8FF]/35'
+                  : 'bg-white/15 border-white/20 text-white hover:bg-white/25'
+              }`}
+            >
+              {sidebarHidden ? (
+                <PanelLeftOpen className="w-3.5 h-3.5" />
+              ) : (
+                <PanelLeftClose className="w-3.5 h-3.5" />
+              )}
+              <span>{sidebarHidden ? 'Mostrar filtros' : 'Ocultar filtros'}</span>
+              {activeFilterCount > 0 && (
+                <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[#FA1C71] text-white text-[10px] font-bold cla-tabular">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+
+            {/* Mobile filter drawer toggle */}
             <button
               type="button"
               onClick={() => setMobileFiltersOpen(true)}
-              className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
+              className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer border border-white/20"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               <span>Filtros</span>
+              {activeFilterCount > 0 && (
+                <span className="px-1.5 rounded-full bg-[#FA1C71] text-white text-[10px] font-bold cla-tabular">
+                  {activeFilterCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -201,15 +241,19 @@ export function DashboardClient({ catalog, nacionalRows }: DashboardClientProps)
         </div>
       </header>
 
-      {/* Main Content Workspace: Collapsible CLA Sidebar + 4 Executive Tabs */}
-      <div className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5 flex gap-5 items-start">
+      {/* Main Content Workspace: Hideable CLA Sidebar (0px when hidden) + 5 Executive Tabs */}
+      <div
+        className={`flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5 flex items-start ${
+          sidebarHidden ? 'gap-0' : 'lg:gap-5'
+        }`}
+      >
         <FilterSidebar
           catalog={catalog}
           filters={filters}
           onChange={handleFilterChange}
           onReset={handleResetFilters}
-          collapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+          collapsed={sidebarHidden}
+          onToggleCollapse={() => setSidebarHidden((h) => !h)}
           mobileOpen={mobileFiltersOpen}
           onCloseMobile={() => setMobileFiltersOpen(false)}
           focusSegment={computed.focusSegment}
@@ -217,34 +261,53 @@ export function DashboardClient({ catalog, nacionalRows }: DashboardClientProps)
         />
 
         <main className="flex-1 min-w-0 space-y-4">
-          {/* Executive Tab Navigation + Active Filter Pills */}
-          <div className="cla-card p-2 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
-            <nav className="flex flex-wrap gap-1" role="tablist" aria-label="Vistas del Dashboard">
-              {TABS.map((tab) => {
-                const Icon = tab.icon;
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      active
-                        ? 'bg-[var(--cla-navy-btn)] text-white shadow-sm'
-                        : 'text-[var(--cla-text-secondary)] hover:bg-[var(--cla-surface-hover)] hover:text-[var(--cla-magenta)]'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
+          {/* Executive Tab Navigation + Quick Restore Filters + Active Context Badges */}
+          <div className="cla-card p-2 flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {sidebarHidden && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarHidden(false)}
+                  title="Mostrar barra de filtros"
+                  className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border border-[var(--cla-cyan)] bg-[var(--cla-info-bg)] text-[var(--cla-info-text)] hover:brightness-95 transition-all cursor-pointer mr-0.5"
+                >
+                  <PanelLeftOpen className="w-3.5 h-3.5" />
+                  <span>Filtros</span>
+                  {activeFilterCount > 0 && (
+                    <span className="px-1.5 rounded-full bg-[#FA1C71] text-white text-[10px] font-bold cla-tabular">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              <nav className="flex flex-wrap gap-1" role="tablist" aria-label="Vistas del Dashboard">
+                {TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[var(--cla-navy-btn)] text-white shadow-sm'
+                          : 'text-[var(--cla-text-secondary)] hover:bg-[var(--cla-surface-hover)] hover:text-[var(--cla-magenta)]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
 
             {/* Active Context Badges */}
-            <div className="flex flex-wrap items-center gap-1.5 px-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5 px-1 text-[11px] border-t border-[var(--cla-border)] pt-1.5 2xl:border-t-0 2xl:pt-0">
               <span className="cla-badge cla-badge-info">
                 Foco: {filters.entidadFoco}
               </span>
@@ -267,6 +330,18 @@ export function DashboardClient({ catalog, nacionalRows }: DashboardClientProps)
               filters={filters}
               isDark={isDark}
               onSelectFocusEntity={(empresa) => handleFilterChange({ entidadFoco: empresa, pares: [] })}
+              onInspectCompany={handleInspectCompany}
+            />
+          )}
+
+          {activeTab === 'empresa' && (
+            <AnalisisEmpresaTab
+              catalog={catalog}
+              activeRows={activeRows}
+              data={computed}
+              filters={filters}
+              isDark={isDark}
+              onSelectEmpresa={(empresa) => handleFilterChange({ entidadFoco: empresa, pares: [] })}
             />
           )}
 
@@ -284,15 +359,15 @@ export function DashboardClient({ catalog, nacionalRows }: DashboardClientProps)
         </main>
       </div>
 
-      {/* Official CLA Institutional Footer */}
+      {/* White-Label Institutional Footer */}
       <footer className="border-t border-[var(--cla-border)] bg-[var(--cla-surface)] mt-8">
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[var(--cla-text-muted)]">
           <div className="flex items-center gap-2">
             <span className="font-semibold text-[var(--cla-text-heading)]">
-              © Los Andes · Plataforma de Datos
+              Análisis del Sistema Financiero Peruano
             </span>
             <span>·</span>
-            <span>Formato Dashboard CLA</span>
+            <span>Inteligencia de Mercado SBS</span>
           </div>
           <div className="cla-tabular">
             Fuente: SBS (Superintendencia de Banca, Seguros y AFP) · Tabla{' '}

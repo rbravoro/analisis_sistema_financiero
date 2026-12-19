@@ -1,7 +1,12 @@
 import {
+  AnalysisMetric,
   DashboardFilters,
+  EmpresaMercadosPayload,
   EntityComputedRow,
+  GrowthBase,
+  MarketReference,
   MonedaFilter,
+  MultiCurrencyAmount,
   RangoHistorico,
   SbsEntidadDeptoRow,
   SbsEntidadPeriodoRow,
@@ -90,11 +95,36 @@ export function getEffectivePeers(
   return { focusSegment, peerSet: peers };
 }
 
+export interface SegmentBreakdownItem {
+  tipo_institucion: string;
+  creditos: number;
+  depositos: number;
+  shareCreditos: number;
+  shareDepositos: number;
+  creditosYoy: number | null;
+  creditosYtd: number | null;
+  creditosMom: number | null;
+  depositosYoy: number | null;
+  depositosYtd: number | null;
+  depositosMom: number | null;
+  oficinas: number;
+  creditosPorOficina: number | null;
+  dolarizacionCreditos: number;
+  dolarizacionDepositos: number;
+  vistaPct: number;
+  ahorroPct: number;
+  plazoPct: number;
+  ldr: number | null;
+  numEntidades: number;
+  entities: EntityComputedRow[];
+}
+
 export interface ComputedDashboardData {
   activePeriodoKey: number;
   prevMonthKey: number;
   prevYearKey: number;
   ytdBaseKey: number;
+  ytdBaseLabel: string;
   hasYoY: boolean;
   hasMoM: boolean;
   hasYTD: boolean;
@@ -113,14 +143,19 @@ export interface ComputedDashboardData {
     depositosYtd: number | null;
     oficinas: number;
     oficinasYoy: number | null;
+    oficinasYtd: number | null;
     creditosPorOficina: number | null;
     creditosPorOficinaYoy: number | null;
+    creditosPorOficinaYtd: number | null;
     dolarizacionCreditos: number;
     dolarizacionCreditosDeltaPp: number | null;
+    dolarizacionCreditosYtdDeltaPp: number | null;
     dolarizacionDepositos: number;
     dolarizacionDepositosDeltaPp: number | null;
+    dolarizacionDepositosYtdDeltaPp: number | null;
     ldr: number | null;
     ldrDeltaPp: number | null;
+    ldrYtdDeltaPp: number | null;
     numEntidades: number;
   };
 
@@ -133,20 +168,29 @@ export interface ComputedDashboardData {
     creditosYoy: number | null;
     creditosMom: number | null;
     creditosYtd: number | null;
+    creditosYtdDelta: number | null;
     depositos: number;
     depositosYoy: number | null;
     depositosMom: number | null;
     depositosYtd: number | null;
+    depositosYtdDelta: number | null;
     oficinas: number;
     oficinasYoy: number | null;
+    oficinasYtd: number | null;
+    oficinasYtdDelta: number | null;
     creditosPorOficina: number | null;
+    creditosPorOficinaYtd: number | null;
     depositosPorOficina: number | null;
     shareSegmentoCreditos: number;
     shareSegmentoCreditosDeltaPp: number | null;
+    shareSegmentoCreditosYtdDeltaPp: number | null;
     shareSistemaCreditos: number;
     shareSistemaCreditosDeltaPp: number | null;
+    shareSistemaCreditosYtdDeltaPp: number | null;
     shareSegmentoDepositos: number;
+    shareSegmentoDepositosYtdDeltaPp: number | null;
     shareSistemaDepositos: number;
+    shareSistemaDepositosYtdDeltaPp: number | null;
     rankSegmento: number | null;
     totalSegmentoEntities: number;
     rankSistema: number | null;
@@ -166,7 +210,9 @@ export interface ComputedDashboardData {
     creditos: number;
     depositos: number;
     creditosYoy: number | null;
+    creditosYtd: number | null;
     depositosYoy: number | null;
+    depositosYtd: number | null;
     oficinas: number;
     dolarizacionCreditos: number;
     dolarizacionDepositos: number;
@@ -176,24 +222,7 @@ export interface ComputedDashboardData {
     plazo: number;
   }[];
 
-  segmentBreakdown: {
-    tipo_institucion: string;
-    creditos: number;
-    depositos: number;
-    shareCreditos: number;
-    shareDepositos: number;
-    creditosYoy: number | null;
-    depositosYoy: number | null;
-    oficinas: number;
-    creditosPorOficina: number | null;
-    dolarizacionCreditos: number;
-    dolarizacionDepositos: number;
-    vistaPct: number;
-    ahorroPct: number;
-    plazoPct: number;
-    ldr: number | null;
-    numEntidades: number;
-  }[];
+  segmentBreakdown: SegmentBreakdownItem[];
 
   // Indexed Base 100 growth series (Focus vs Peers Avg vs Segment vs System)
   benchmarkTimeSeries: {
@@ -207,6 +236,10 @@ export interface ComputedDashboardData {
     focusYoy: number | null;
     segmentYoy: number | null;
     systemYoy: number | null;
+    focusYtd: number | null;
+    peersYtd: number | null;
+    segmentYtd: number | null;
+    systemYtd: number | null;
     focusShareSeg: number | null;
   }[];
 
@@ -222,6 +255,7 @@ export function computeDashboardData(
 ): ComputedDashboardData {
   const { periodoKey, rango, tipoInstitucion, entidadFoco, pares, moneda } = filters;
   const { prevMonthKey, prevYearKey, ytdBaseKey } = getComparisonPeriodKeys(periodoKey);
+  const ytdBaseLabel = formatPeriodoShort(ytdBaseKey);
 
   // All distinct sorted period keys in dataset
   const allPeriodKeys = Array.from(new Set(allRows.map((r) => r.periodo_key))).sort((a, b) => a - b);
@@ -307,36 +341,58 @@ export function computeDashboardData(
     depositosYtd: ytdScope ? calcGrowthPct(curScope.depositos, ytdScope.depositos) : null,
     oficinas: curScope.oficinas,
     oficinasYoy: pyScope ? calcGrowthPct(curScope.oficinas, pyScope.oficinas) : null,
+    oficinasYtd: ytdScope ? calcGrowthPct(curScope.oficinas, ytdScope.oficinas) : null,
     creditosPorOficina: curScope.creditosPorOficina,
     creditosPorOficinaYoy:
       pyScope && curScope.creditosPorOficina !== null && pyScope.creditosPorOficina !== null
         ? calcGrowthPct(curScope.creditosPorOficina, pyScope.creditosPorOficina)
         : null,
+    creditosPorOficinaYtd:
+      ytdScope && curScope.creditosPorOficina !== null && ytdScope.creditosPorOficina !== null
+        ? calcGrowthPct(curScope.creditosPorOficina, ytdScope.creditosPorOficina)
+        : null,
     dolarizacionCreditos: curScope.dolarizacionCreditos,
     dolarizacionCreditosDeltaPp: pyScope
       ? curScope.dolarizacionCreditos - pyScope.dolarizacionCreditos
+      : null,
+    dolarizacionCreditosYtdDeltaPp: ytdScope
+      ? curScope.dolarizacionCreditos - ytdScope.dolarizacionCreditos
       : null,
     dolarizacionDepositos: curScope.dolarizacionDepositos,
     dolarizacionDepositosDeltaPp: pyScope
       ? curScope.dolarizacionDepositos - pyScope.dolarizacionDepositos
       : null,
+    dolarizacionDepositosYtdDeltaPp: ytdScope
+      ? curScope.dolarizacionDepositos - ytdScope.dolarizacionDepositos
+      : null,
     ldr: curScope.ldr,
     ldrDeltaPp: pyScope && curScope.ldr !== null && pyScope.ldr !== null ? curScope.ldr - pyScope.ldr : null,
+    ldrYtdDeltaPp:
+      ytdScope && curScope.ldr !== null && ytdScope.ldr !== null ? curScope.ldr - ytdScope.ldr : null,
     numEntidades: filterByScope(currentAll).length,
   };
 
-  // System totals & segment totals for current & prev year
+  // System totals & segment totals for current, prev month, prev year, and YTD base
   const sysCurTot = aggRows(currentAll);
   const sysPyTot = hasYoY ? aggRows(prevYearAll) : null;
+  const sysYtdTot = hasYTD ? aggRows(ytdBaseAll) : null;
 
   const segCurTotals = new Map<string, ReturnType<typeof aggRows>>();
+  const segPmTotals = new Map<string, ReturnType<typeof aggRows>>();
   const segPyTotals = new Map<string, ReturnType<typeof aggRows>>();
+  const segYtdTotals = new Map<string, ReturnType<typeof aggRows>>();
   const allSegments = Array.from(new Set(currentAll.map((r) => r.tipo_institucion))).sort();
 
   for (const seg of allSegments) {
     segCurTotals.set(seg, aggRows(currentAll.filter((r) => r.tipo_institucion === seg)));
+    if (hasMoM) {
+      segPmTotals.set(seg, aggRows(prevMonthAll.filter((r) => r.tipo_institucion === seg)));
+    }
     if (hasYoY) {
       segPyTotals.set(seg, aggRows(prevYearAll.filter((r) => r.tipo_institucion === seg)));
+    }
+    if (hasYTD) {
+      segYtdTotals.set(seg, aggRows(ytdBaseAll.filter((r) => r.tipo_institucion === seg)));
     }
   }
 
@@ -369,14 +425,19 @@ export function computeDashboardData(
 
     const segCur = segCurTotals.get(r.tipo_institucion);
     const segPy = segPyTotals.get(r.tipo_institucion);
+    const segYtd = segYtdTotals.get(r.tipo_institucion);
 
     const shareSysCur = sysCurTot.creditos > 0 ? (cred / sysCurTot.creditos) * 100 : 0;
     const shareSysPy =
       sysPyTot && sysPyTot.creditos > 0 && pyCred !== null ? (pyCred / sysPyTot.creditos) * 100 : null;
+    const shareSysYtd =
+      sysYtdTot && sysYtdTot.creditos > 0 && ytdCred !== null ? (ytdCred / sysYtdTot.creditos) * 100 : null;
 
     const shareSegCur = segCur && segCur.creditos > 0 ? (cred / segCur.creditos) * 100 : 0;
     const shareSegPy =
       segPy && segPy.creditos > 0 && pyCred !== null ? (pyCred / segPy.creditos) * 100 : null;
+    const shareSegYtd =
+      segYtd && segYtd.creditos > 0 && ytdCred !== null ? (ytdCred / segYtd.creditos) * 100 : null;
 
     const shareDepSys = sysCurTot.depositos > 0 ? (dep / sysCurTot.depositos) * 100 : 0;
     const shareDepSeg = segCur && segCur.depositos > 0 ? (dep / segCur.depositos) * 100 : 0;
@@ -398,8 +459,10 @@ export function computeDashboardData(
       depositosYtdPct: calcGrowthPct(dep, ytdDep),
       shareCreditosSistema: shareSysCur,
       shareCreditosSistemaDeltaPp: shareSysPy !== null ? shareSysCur - shareSysPy : null,
+      shareCreditosSistemaYtdDeltaPp: shareSysYtd !== null ? shareSysCur - shareSysYtd : null,
       shareCreditosSegmento: shareSegCur,
       shareCreditosSegmentoDeltaPp: shareSegPy !== null ? shareSegCur - shareSegPy : null,
+      shareCreditosSegmentoYtdDeltaPp: shareSegYtd !== null ? shareSegCur - shareSegYtd : null,
       shareDepositosSistema: shareDepSys,
       shareDepositosSegmento: shareDepSeg,
       dolarizacionCreditos:
@@ -429,6 +492,24 @@ export function computeDashboardData(
     ? focusSegEntities.findIndex((e) => e.empresa === entidadFoco) + 1
     : null;
   const pyFocusRaw = pyMap.get(entidadFoco);
+  const ytdFocusRaw = ytdMap.get(entidadFoco);
+  const ytdFocusCred = ytdFocusRaw ? getCreditosByMoneda(ytdFocusRaw, moneda) : null;
+  const ytdFocusDep = ytdFocusRaw ? getDepositosByMoneda(ytdFocusRaw, moneda) : null;
+  const ytdFocusProd =
+    ytdFocusRaw && ytdFocusRaw.num_oficinas > 0 && ytdFocusCred !== null
+      ? ytdFocusCred / ytdFocusRaw.num_oficinas
+      : null;
+
+  const focusSegYtdTot = focusComputed ? segYtdTotals.get(focusComputed.tipo_institucion) ?? null : null;
+  const shareDepSegYtd =
+    focusSegYtdTot && focusSegYtdTot.depositos > 0 && ytdFocusDep !== null
+      ? (ytdFocusDep / focusSegYtdTot.depositos) * 100
+      : null;
+  const shareDepSysYtd =
+    sysYtdTot && sysYtdTot.depositos > 0 && ytdFocusDep !== null
+      ? (ytdFocusDep / sysYtdTot.depositos) * 100
+      : null;
+
   const depMixTotal = focusComputed
     ? focusComputed.vista + focusComputed.ahorro + focusComputed.plazo
     : 0;
@@ -442,20 +523,34 @@ export function computeDashboardData(
         creditosYoy: focusComputed.creditosYoyPct,
         creditosMom: focusComputed.creditosMomPct,
         creditosYtd: focusComputed.creditosYtdPct,
+        creditosYtdDelta: ytdFocusCred !== null ? focusComputed.creditos - ytdFocusCred : null,
         depositos: focusComputed.depositos,
         depositosYoy: focusComputed.depositosYoyPct,
         depositosMom: focusComputed.depositosMomPct,
         depositosYtd: focusComputed.depositosYtdPct,
+        depositosYtdDelta: ytdFocusDep !== null ? focusComputed.depositos - ytdFocusDep : null,
         oficinas: focusComputed.oficinas,
         oficinasYoy: pyFocusRaw ? calcGrowthPct(focusComputed.oficinas, pyFocusRaw.num_oficinas) : null,
+        oficinasYtd: ytdFocusRaw ? calcGrowthPct(focusComputed.oficinas, ytdFocusRaw.num_oficinas) : null,
+        oficinasYtdDelta: ytdFocusRaw ? focusComputed.oficinas - ytdFocusRaw.num_oficinas : null,
         creditosPorOficina: focusComputed.creditosPorOficina,
+        creditosPorOficinaYtd:
+          focusComputed.creditosPorOficina !== null && ytdFocusProd !== null
+            ? calcGrowthPct(focusComputed.creditosPorOficina, ytdFocusProd)
+            : null,
         depositosPorOficina: focusComputed.depositosPorOficina,
         shareSegmentoCreditos: focusComputed.shareCreditosSegmento,
         shareSegmentoCreditosDeltaPp: focusComputed.shareCreditosSegmentoDeltaPp,
+        shareSegmentoCreditosYtdDeltaPp: focusComputed.shareCreditosSegmentoYtdDeltaPp,
         shareSistemaCreditos: focusComputed.shareCreditosSistema,
         shareSistemaCreditosDeltaPp: focusComputed.shareCreditosSistemaDeltaPp,
+        shareSistemaCreditosYtdDeltaPp: focusComputed.shareCreditosSistemaYtdDeltaPp,
         shareSegmentoDepositos: focusComputed.shareDepositosSegmento,
+        shareSegmentoDepositosYtdDeltaPp:
+          shareDepSegYtd !== null ? focusComputed.shareDepositosSegmento - shareDepSegYtd : null,
         shareSistemaDepositos: focusComputed.shareDepositosSistema,
+        shareSistemaDepositosYtdDeltaPp:
+          shareDepSysYtd !== null ? focusComputed.shareDepositosSistema - shareDepSysYtd : null,
         rankSegmento,
         totalSegmentoEntities: focusSegEntities.length,
         rankSistema,
@@ -475,20 +570,29 @@ export function computeDashboardData(
         creditosYoy: null,
         creditosMom: null,
         creditosYtd: null,
+        creditosYtdDelta: null,
         depositos: 0,
         depositosYoy: null,
         depositosMom: null,
         depositosYtd: null,
+        depositosYtdDelta: null,
         oficinas: 0,
         oficinasYoy: null,
+        oficinasYtd: null,
+        oficinasYtdDelta: null,
         creditosPorOficina: null,
+        creditosPorOficinaYtd: null,
         depositosPorOficina: null,
         shareSegmentoCreditos: 0,
         shareSegmentoCreditosDeltaPp: null,
+        shareSegmentoCreditosYtdDeltaPp: null,
         shareSistemaCreditos: 0,
         shareSistemaCreditosDeltaPp: null,
+        shareSistemaCreditosYtdDeltaPp: null,
         shareSegmentoDepositos: 0,
+        shareSegmentoDepositosYtdDeltaPp: null,
         shareSistemaDepositos: 0,
+        shareSistemaDepositosYtdDeltaPp: null,
         rankSegmento: null,
         totalSegmentoEntities: 0,
         rankSistema: null,
@@ -501,12 +605,15 @@ export function computeDashboardData(
         plazoPct: 0,
       };
 
-  // Segment breakdown
-  const segmentBreakdown = allSegments
+  // Segment breakdown (including constituent entities for expandable Page 1 summary)
+  const segmentBreakdown: SegmentBreakdownItem[] = allSegments
     .map((seg) => {
       const cur = segCurTotals.get(seg)!;
+      const pm = segPmTotals.get(seg) ?? null;
       const py = segPyTotals.get(seg) ?? null;
+      const ytd = segYtdTotals.get(seg) ?? null;
       const mixTot = cur.vista + cur.ahorro + cur.plazo;
+      const entities = allEntityRows.filter((e) => e.tipo_institucion === seg);
       return {
         tipo_institucion: seg,
         creditos: cur.creditos,
@@ -514,7 +621,11 @@ export function computeDashboardData(
         shareCreditos: sysCurTot.creditos > 0 ? (cur.creditos / sysCurTot.creditos) * 100 : 0,
         shareDepositos: sysCurTot.depositos > 0 ? (cur.depositos / sysCurTot.depositos) * 100 : 0,
         creditosYoy: py ? calcGrowthPct(cur.creditos, py.creditos) : null,
+        creditosYtd: ytd ? calcGrowthPct(cur.creditos, ytd.creditos) : null,
+        creditosMom: pm ? calcGrowthPct(cur.creditos, pm.creditos) : null,
         depositosYoy: py ? calcGrowthPct(cur.depositos, py.depositos) : null,
+        depositosYtd: ytd ? calcGrowthPct(cur.depositos, ytd.depositos) : null,
+        depositosMom: pm ? calcGrowthPct(cur.depositos, pm.depositos) : null,
         oficinas: cur.oficinas,
         creditosPorOficina: cur.creditosPorOficina,
         dolarizacionCreditos: cur.dolarizacionCreditos,
@@ -523,7 +634,8 @@ export function computeDashboardData(
         ahorroPct: mixTot > 0 ? (cur.ahorro / mixTot) * 100 : 0,
         plazoPct: mixTot > 0 ? (cur.plazo / mixTot) * 100 : 0,
         ldr: cur.ldr,
-        numEntidades: currentAll.filter((r) => r.tipo_institucion === seg).length,
+        numEntidades: entities.length,
+        entities,
       };
     })
     .sort((a, b) => b.creditos - a.creditos);
@@ -536,6 +648,9 @@ export function computeDashboardData(
     const agg = aggRows(rows);
     const pyRows = byPeriodAll.get(pk - 100);
     const pyAgg = pyRows ? aggRows(filterByScope(pyRows)) : null;
+    const pkYtdKey = (Math.floor(pk / 100) - 1) * 100 + 12;
+    const ytdRows = byPeriodAll.get(pkYtdKey);
+    const ytdAgg = ytdRows ? aggRows(filterByScope(ytdRows)) : null;
 
     return {
       periodoKey: pk,
@@ -543,7 +658,9 @@ export function computeDashboardData(
       creditos: agg.creditos,
       depositos: agg.depositos,
       creditosYoy: pyAgg ? calcGrowthPct(agg.creditos, pyAgg.creditos) : null,
+      creditosYtd: ytdAgg ? calcGrowthPct(agg.creditos, ytdAgg.creditos) : null,
       depositosYoy: pyAgg ? calcGrowthPct(agg.depositos, pyAgg.depositos) : null,
+      depositosYtd: ytdAgg ? calcGrowthPct(agg.depositos, ytdAgg.depositos) : null,
       oficinas: agg.oficinas,
       dolarizacionCreditos: agg.dolarizacionCreditos,
       dolarizacionDepositos: agg.dolarizacionDepositos,
@@ -554,7 +671,7 @@ export function computeDashboardData(
     };
   });
 
-  // Benchmark time series (Indexed Base 100 from first period in range + YoY evolution)
+  // Benchmark time series (Indexed Base 100 from first period in range + YoY + YTD evolution)
   const firstKey = selectedKeys[0];
   const getBaseVal = (pk: number) => {
     const pRows = byPeriodAll.get(pk) ?? [];
@@ -576,6 +693,9 @@ export function computeDashboardData(
     const v = getBaseVal(pk);
     const pyExist = periodSet.has(pk - 100);
     const pyV = pyExist ? getBaseVal(pk - 100) : null;
+    const pkYtdKey = (Math.floor(pk / 100) - 1) * 100 + 12;
+    const ytdExist = periodSet.has(pkYtdKey);
+    const ytdV = ytdExist ? getBaseVal(pkYtdKey) : null;
 
     return {
       periodoKey: pk,
@@ -588,6 +708,10 @@ export function computeDashboardData(
       focusYoy: pyV ? calcGrowthPct(v.focus, pyV.focus) : null,
       segmentYoy: pyV ? calcGrowthPct(v.segment, pyV.segment) : null,
       systemYoy: pyV ? calcGrowthPct(v.system, pyV.system) : null,
+      focusYtd: ytdV ? calcGrowthPct(v.focus, ytdV.focus) : null,
+      peersYtd: ytdV ? calcGrowthPct(v.peers, ytdV.peers) : null,
+      segmentYtd: ytdV ? calcGrowthPct(v.segment, ytdV.segment) : null,
+      systemYtd: ytdV ? calcGrowthPct(v.system, ytdV.system) : null,
       focusShareSeg: v.segment > 0 && v.focus > 0 ? (v.focus / v.segment) * 100 : null,
     };
   });
@@ -600,6 +724,7 @@ export function computeDashboardData(
     prevMonthKey,
     prevYearKey,
     ytdBaseKey,
+    ytdBaseLabel,
     hasYoY,
     hasMoM,
     hasYTD,
@@ -615,13 +740,273 @@ export function computeDashboardData(
   };
 }
 
+export interface CompanyTimeSeriesPoint {
+  periodoKey: number;
+  label: string;
+  creditos: number;
+  depositos: number;
+  vista: number;
+  ahorro: number;
+  plazo: number;
+  oficinas: number;
+  creditosMom: number | null;
+  creditosYtd: number | null;
+  creditosYoy: number | null;
+  depositosMom: number | null;
+  depositosYtd: number | null;
+  depositosYoy: number | null;
+  shareSistemaCreditos: number | null;
+  shareSegmentoCreditos: number | null;
+  shareSistemaDepositos: number | null;
+  shareSegmentoDepositos: number | null;
+  ldr: number | null;
+  dolarizacionCreditos: number;
+  dolarizacionDepositos: number;
+}
+
+/**
+ * Calcula la evolución mensual completa de la entidad foco seleccionada (saldos, crecimientos MoM/YTD/YoY
+ * y participación de mercado en su segmento y en el sistema).
+ */
+export function computeCompanyTimeSeries(
+  allRows: SbsEntidadPeriodoRow[],
+  filters: Pick<DashboardFilters, 'periodoKey' | 'rango' | 'entidadFoco' | 'moneda'>
+): CompanyTimeSeriesPoint[] {
+  const { periodoKey, rango, entidadFoco, moneda } = filters;
+
+  const byPeriod = new Map<number, SbsEntidadPeriodoRow[]>();
+  for (const r of allRows) {
+    const arr = byPeriod.get(r.periodo_key);
+    if (arr) arr.push(r);
+    else byPeriod.set(r.periodo_key, [r]);
+  }
+
+  const allKeys = Array.from(byPeriod.keys()).sort((a, b) => a - b);
+  const selectedKeys = slicePeriodKeys(allKeys, periodoKey, rango);
+
+  const focusSegment =
+    (byPeriod.get(periodoKey) ?? []).find((r) => r.empresa === entidadFoco)?.tipo_institucion ??
+    allRows.find((r) => r.empresa === entidadFoco)?.tipo_institucion ??
+    null;
+
+  const getEmpRow = (pk: number) => (byPeriod.get(pk) ?? []).find((r) => r.empresa === entidadFoco) ?? null;
+
+  return selectedKeys.map((pk) => {
+    const pRows = byPeriod.get(pk) ?? [];
+    const emp = pRows.find((r) => r.empresa === entidadFoco) ?? null;
+    const { prevMonthKey, prevYearKey, ytdBaseKey } = getComparisonPeriodKeys(pk);
+    const pmEmp = getEmpRow(prevMonthKey);
+    const pyEmp = getEmpRow(prevYearKey);
+    const ytdEmp = getEmpRow(ytdBaseKey);
+
+    const cred = emp ? getCreditosByMoneda(emp, moneda) : 0;
+    const dep = emp ? getDepositosByMoneda(emp, moneda) : 0;
+    const parts = emp ? getDepositPartsByMoneda(emp, moneda) : { vista: 0, ahorro: 0, plazo: 0 };
+
+    const pmCred = pmEmp ? getCreditosByMoneda(pmEmp, moneda) : null;
+    const pyCred = pyEmp ? getCreditosByMoneda(pyEmp, moneda) : null;
+    const ytdCred = ytdEmp ? getCreditosByMoneda(ytdEmp, moneda) : null;
+
+    const pmDep = pmEmp ? getDepositosByMoneda(pmEmp, moneda) : null;
+    const pyDep = pyEmp ? getDepositosByMoneda(pyEmp, moneda) : null;
+    const ytdDep = ytdEmp ? getDepositosByMoneda(ytdEmp, moneda) : null;
+
+    let sysCred = 0;
+    let sysDep = 0;
+    let segCred = 0;
+    let segDep = 0;
+    const activeSeg = emp?.tipo_institucion ?? focusSegment;
+
+    for (const r of pRows) {
+      const rc = getCreditosByMoneda(r, moneda);
+      const rd = getDepositosByMoneda(r, moneda);
+      sysCred += rc;
+      sysDep += rd;
+      if (activeSeg && r.tipo_institucion === activeSeg) {
+        segCred += rc;
+        segDep += rd;
+      }
+    }
+
+    return {
+      periodoKey: pk,
+      label: formatPeriodoShort(pk),
+      creditos: cred,
+      depositos: dep,
+      vista: parts.vista,
+      ahorro: parts.ahorro,
+      plazo: parts.plazo,
+      oficinas: emp?.num_oficinas ?? 0,
+      creditosMom: emp ? calcGrowthPct(cred, pmCred) : null,
+      creditosYtd: emp ? calcGrowthPct(cred, ytdCred) : null,
+      creditosYoy: emp ? calcGrowthPct(cred, pyCred) : null,
+      depositosMom: emp ? calcGrowthPct(dep, pmDep) : null,
+      depositosYtd: emp ? calcGrowthPct(dep, ytdDep) : null,
+      depositosYoy: emp ? calcGrowthPct(dep, pyDep) : null,
+      shareSistemaCreditos: sysCred > 0 && emp ? (cred / sysCred) * 100 : null,
+      shareSegmentoCreditos: segCred > 0 && emp ? (cred / segCred) * 100 : null,
+      shareSistemaDepositos: sysDep > 0 && emp ? (dep / sysDep) * 100 : null,
+      shareSegmentoDepositos: segDep > 0 && emp ? (dep / segDep) * 100 : null,
+      ldr: dep > 0 ? (cred / dep) * 100 : null,
+      dolarizacionCreditos:
+        emp && emp.total_creditos_directos > 0
+          ? (emp.creditos_directos_me / emp.total_creditos_directos) * 100
+          : 0,
+      dolarizacionDepositos:
+        emp && emp.total_depositos > 0 ? (emp.total_depositos_me / emp.total_depositos) * 100 : 0,
+    };
+  });
+}
+
+export type MarketQuadrant = 'outperform' | 'lagging' | 'defensive' | 'alert' | 'neutral';
+
+export interface EmpresaMarketComputedRow {
+  key: string;
+  label: string;
+  departamento: string;
+  provincia?: string;
+  distrito?: string;
+  empresaActual: number;
+  empresaBase: number;
+  empresaDelta: number;
+  empresaGrowthPct: number | null;
+  empresaYtdPct: number | null;
+  empresaYoyPct: number | null;
+  mercadoActual: number;
+  mercadoBase: number;
+  mercadoDelta: number;
+  mercadoGrowthPct: number | null;
+  mercadoYtdPct: number | null;
+  mercadoYoyPct: number | null;
+  spreadPp: number | null;
+  shareActual: number;
+  shareBase: number | null;
+  shareDeltaPp: number | null;
+  oficinasActual: number;
+  oficinasBase: number;
+  quadrant: MarketQuadrant;
+  isOutlier: boolean;
+}
+
+function pickAmount(a: MultiCurrencyAmount, metric: AnalysisMetric, moneda: MonedaFilter): number {
+  if (metric === 'creditos') {
+    if (moneda === 'MN') return a.credMn;
+    if (moneda === 'ME') return a.credMe;
+    return a.credTotal;
+  }
+  if (moneda === 'MN') return a.depMn;
+  if (moneda === 'ME') return a.depMe;
+  return a.depTotal;
+}
+
+/**
+ * Transforma el payload pre-agregado por mercado en métricas listas para rankings,
+ * gráfico de dispersión (Mercado vs Empresa) y tabla ejecutiva.
+ */
+export function computeEmpresaMarketMetrics(
+  payload: EmpresaMercadosPayload,
+  options: {
+    metric: AnalysisMetric;
+    moneda: MonedaFilter;
+    reference: MarketReference;
+    growthBase: GrowthBase;
+  }
+): EmpresaMarketComputedRow[] {
+  const { metric, moneda, reference, growthBase } = options;
+
+  return payload.mercados
+    .map((m) => {
+      const mktTriple = reference === 'sistema' ? m.sistema : m.segmento;
+
+      const empCur = pickAmount(m.empresa.cur, metric, moneda);
+      const empYtd = pickAmount(m.empresa.ytd, metric, moneda);
+      const empPy = pickAmount(m.empresa.py, metric, moneda);
+
+      const mktCur = pickAmount(mktTriple.cur, metric, moneda);
+      const mktYtd = pickAmount(mktTriple.ytd, metric, moneda);
+      const mktPy = pickAmount(mktTriple.py, metric, moneda);
+
+      const empBase = growthBase === 'ytd' ? empYtd : empPy;
+      const mktBase = growthBase === 'ytd' ? mktYtd : mktPy;
+
+      const empresaYtdPct = calcGrowthPct(empCur, empYtd);
+      const empresaYoyPct = calcGrowthPct(empCur, empPy);
+      const mercadoYtdPct = calcGrowthPct(mktCur, mktYtd);
+      const mercadoYoyPct = calcGrowthPct(mktCur, mktPy);
+
+      const empresaGrowthPct = growthBase === 'ytd' ? empresaYtdPct : empresaYoyPct;
+      const mercadoGrowthPct = growthBase === 'ytd' ? mercadoYtdPct : mercadoYoyPct;
+
+      const spreadPp =
+        empresaGrowthPct !== null && mercadoGrowthPct !== null
+          ? empresaGrowthPct - mercadoGrowthPct
+          : null;
+
+      const shareActual = mktCur > 0 ? (empCur / mktCur) * 100 : 0;
+      const shareBase = mktBase > 0 ? (empBase / mktBase) * 100 : null;
+      const shareDeltaPp = shareBase !== null ? shareActual - shareBase : null;
+
+      let quadrant: MarketQuadrant = 'neutral';
+      if (empresaGrowthPct !== null && mercadoGrowthPct !== null) {
+        if (empresaGrowthPct >= 0 && empresaGrowthPct >= mercadoGrowthPct) {
+          quadrant = 'outperform';
+        } else if (empresaGrowthPct > 0 && empresaGrowthPct < mercadoGrowthPct) {
+          quadrant = 'lagging';
+        } else if (empresaGrowthPct <= 0 && empresaGrowthPct >= mercadoGrowthPct) {
+          quadrant = 'defensive';
+        } else {
+          quadrant = 'alert';
+        }
+      }
+
+      // Umbral de atípicos para dispersión: saldo < S/ 100K, salida total (-100%) o variación extrema > ±150%
+      const isOutlier =
+        Math.max(empCur, empBase) < 100 ||
+        (empCur === 0 && empBase > 0) ||
+        (empresaGrowthPct !== null && Math.abs(empresaGrowthPct) > 150) ||
+        (mercadoGrowthPct !== null && Math.abs(mercadoGrowthPct) > 150);
+
+      return {
+        key: m.key,
+        label: m.label,
+        departamento: m.departamento,
+        provincia: m.provincia,
+        distrito: m.distrito,
+        empresaActual: empCur,
+        empresaBase: empBase,
+        empresaDelta: empCur - empBase,
+        empresaGrowthPct,
+        empresaYtdPct,
+        empresaYoyPct,
+        mercadoActual: mktCur,
+        mercadoBase: mktBase,
+        mercadoDelta: mktCur - mktBase,
+        mercadoGrowthPct,
+        mercadoYtdPct,
+        mercadoYoyPct,
+        spreadPp,
+        shareActual,
+        shareBase,
+        shareDeltaPp,
+        oficinasActual: m.empresa.cur.oficinas,
+        oficinasBase: growthBase === 'ytd' ? m.empresa.ytd.oficinas : m.empresa.py.oficinas,
+        quadrant,
+        isOutlier,
+      };
+    })
+    .filter((row) => row.empresaActual > 0 || row.empresaBase > 0)
+    .sort((a, b) => b.empresaActual - a.empresaActual);
+}
+
 export interface DepartmentAggRow {
   departamento: string;
   creditos: number;
   depositos: number;
   oficinas: number;
   creditosYoy: number | null;
+  creditosYtd: number | null;
   depositosYoy: number | null;
+  depositosYtd: number | null;
   shareNacionalCreditos: number;
   shareNacionalDepositos: number;
   creditosPorOficina: number | null;
@@ -630,6 +1015,7 @@ export interface DepartmentAggRow {
   focusOficinas: number;
   focusShareDepto: number;
   focusCreditosYoy: number | null;
+  focusCreditosYtd: number | null;
   numEntidades: number;
 }
 
@@ -638,6 +1024,7 @@ export function computeDepartmentSummary(
   params: {
     periodoKey: number;
     prevYearKey: number;
+    ytdBaseKey?: number;
     tipoInstitucion: string;
     entidadFoco: string;
     moneda: MonedaFilter;
@@ -650,15 +1037,18 @@ export function computeDepartmentSummary(
   totalOficinas: number;
 } {
   const { periodoKey, prevYearKey, tipoInstitucion, entidadFoco, moneda } = params;
+  const ytdBaseKey = params.ytdBaseKey ?? getComparisonPeriodKeys(periodoKey).ytdBaseKey;
   const scoped =
     tipoInstitucion === 'ALL' ? rows : rows.filter((r) => r.tipo_institucion === tipoInstitucion);
 
   const curRows = scoped.filter((r) => r.periodo_key === periodoKey);
   const pyRows = scoped.filter((r) => r.periodo_key === prevYearKey);
+  const ytdRows = scoped.filter((r) => r.periodo_key === ytdBaseKey);
 
   // Also grab focus rows regardless of tipoInstitucion so we always know CLA presence in each region
   const curFocusRows = rows.filter((r) => r.periodo_key === periodoKey && r.empresa === entidadFoco);
   const pyFocusRows = rows.filter((r) => r.periodo_key === prevYearKey && r.empresa === entidadFoco);
+  const ytdFocusRows = rows.filter((r) => r.periodo_key === ytdBaseKey && r.empresa === entidadFoco);
 
   const deptoSet = new Set<string>();
   curRows.forEach((r) => deptoSet.add(r.departamento));
@@ -678,8 +1068,10 @@ export function computeDepartmentSummary(
   for (const dep of Array.from(deptoSet).sort()) {
     const cList = curRows.filter((r) => r.departamento === dep);
     const pList = pyRows.filter((r) => r.departamento === dep);
+    const yList = ytdRows.filter((r) => r.departamento === dep);
     const fcList = curFocusRows.filter((r) => r.departamento === dep);
     const fpList = pyFocusRows.filter((r) => r.departamento === dep);
+    const fyList = ytdFocusRows.filter((r) => r.departamento === dep);
 
     const creditos = cList.reduce((s, r) => s + getCreditosByMoneda(r, moneda), 0);
     const depositos = cList.reduce((s, r) => s + getDepositosByMoneda(r, moneda), 0);
@@ -688,10 +1080,14 @@ export function computeDepartmentSummary(
     const pyCreditos = pList.reduce((s, r) => s + getCreditosByMoneda(r, moneda), 0);
     const pyDepositos = pList.reduce((s, r) => s + getDepositosByMoneda(r, moneda), 0);
 
+    const ytdCreditos = yList.reduce((s, r) => s + getCreditosByMoneda(r, moneda), 0);
+    const ytdDepositos = yList.reduce((s, r) => s + getDepositosByMoneda(r, moneda), 0);
+
     const focusCreditos = fcList.reduce((s, r) => s + getCreditosByMoneda(r, moneda), 0);
     const focusDepositos = fcList.reduce((s, r) => s + getDepositosByMoneda(r, moneda), 0);
     const focusOficinas = fcList.reduce((s, r) => s + r.num_oficinas, 0);
     const pyFocusCreditos = fpList.reduce((s, r) => s + getCreditosByMoneda(r, moneda), 0);
+    const ytdFocusCreditos = fyList.reduce((s, r) => s + getCreditosByMoneda(r, moneda), 0);
 
     results.push({
       departamento: dep,
@@ -699,7 +1095,9 @@ export function computeDepartmentSummary(
       depositos,
       oficinas,
       creditosYoy: calcGrowthPct(creditos, pyCreditos),
+      creditosYtd: calcGrowthPct(creditos, ytdCreditos),
       depositosYoy: calcGrowthPct(depositos, pyDepositos),
+      depositosYtd: calcGrowthPct(depositos, ytdDepositos),
       shareNacionalCreditos: totalCreditos > 0 ? (creditos / totalCreditos) * 100 : 0,
       shareNacionalDepositos: totalDepositos > 0 ? (depositos / totalDepositos) * 100 : 0,
       creditosPorOficina: oficinas > 0 ? creditos / oficinas : null,
@@ -708,6 +1106,7 @@ export function computeDepartmentSummary(
       focusOficinas,
       focusShareDepto: creditos > 0 ? (focusCreditos / creditos) * 100 : 0,
       focusCreditosYoy: calcGrowthPct(focusCreditos, pyFocusCreditos),
+      focusCreditosYtd: calcGrowthPct(focusCreditos, ytdFocusCreditos),
       numEntidades: new Set(cList.map((r) => r.empresa)).size,
     });
   }

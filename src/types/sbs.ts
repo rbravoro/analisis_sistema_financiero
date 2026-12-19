@@ -1,6 +1,10 @@
 export type MonedaFilter = 'TOTAL' | 'MN' | 'ME';
 export type RangoHistorico = '6M' | '12M' | '18M' | 'ALL';
-export type TabId = 'panorama' | 'benchmarking' | 'fondeo' | 'geografia';
+export type TabId = 'panorama' | 'empresa' | 'benchmarking' | 'fondeo' | 'geografia';
+export type MarketLevel = 'departamento' | 'provincia' | 'distrito';
+export type MarketReference = 'sistema' | 'segmento';
+export type AnalysisMetric = 'creditos' | 'depositos';
+export type GrowthBase = 'ytd' | 'yoy';
 
 export interface PeriodoOption {
   periodo_key: number;
@@ -106,8 +110,10 @@ export interface EntityComputedRow {
   depositosYtdPct: number | null;
   shareCreditosSistema: number;
   shareCreditosSistemaDeltaPp: number | null;
+  shareCreditosSistemaYtdDeltaPp: number | null;
   shareCreditosSegmento: number;
   shareCreditosSegmentoDeltaPp: number | null;
+  shareCreditosSegmentoYtdDeltaPp: number | null;
   shareDepositosSistema: number;
   shareDepositosSegmento: number;
   dolarizacionCreditos: number;
@@ -117,4 +123,42 @@ export interface EntityComputedRow {
   depositosPorOficina: number | null;
   isFocus: boolean;
   isPeer: boolean;
+}
+
+export interface MultiCurrencyAmount {
+  credTotal: number;
+  credMn: number;
+  credMe: number;
+  depTotal: number;
+  depMn: number;
+  depMe: number;
+  oficinas: number;
+}
+
+export interface PeriodTripleAmounts {
+  cur: MultiCurrencyAmount;
+  ytd: MultiCurrencyAmount;
+  py: MultiCurrencyAmount;
+}
+
+export interface EmpresaMarketRawRow {
+  key: string;
+  label: string;
+  departamento: string;
+  provincia?: string;
+  distrito?: string;
+  empresa: PeriodTripleAmounts;
+  sistema: PeriodTripleAmounts;
+  segmento: PeriodTripleAmounts;
+}
+
+export interface EmpresaMercadosPayload {
+  empresa: string;
+  tipoInstitucion: string;
+  periodoKey: number;
+  ytdBaseKey: number;
+  prevYearKey: number;
+  nivel: MarketLevel;
+  departamentoFilter: string;
+  mercados: EmpresaMarketRawRow[];
 }

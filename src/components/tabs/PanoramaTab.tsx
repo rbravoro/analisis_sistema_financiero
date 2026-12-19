@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { ArrowUpRight, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -27,7 +28,6 @@ import {
   formatInt,
   formatPEN,
   formatPercent,
-  formatPP,
   formatPeriodoLong,
   SEGMENT_COLORS,
   SEGMENT_COLORS_DARK,
@@ -40,10 +40,20 @@ interface PanoramaTabProps {
   filters: DashboardFilters;
   isDark: boolean;
   onSelectFocusEntity: (empresa: string) => void;
+  onInspectCompany?: (empresa: string) => void;
 }
 
-export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: PanoramaTabProps) {
-  const [seriesMode, setSeriesMode] = useState<'saldos' | 'yoy'>('saldos');
+export function PanoramaTab({
+  data,
+  filters,
+  isDark,
+  onSelectFocusEntity,
+  onInspectCompany,
+}: PanoramaTabProps) {
+  const [seriesMode, setSeriesMode] = useState<'saldos' | 'ytd' | 'yoy'>('saldos');
+  const [segGrowthMode, setSegGrowthMode] = useState<'ytd' | 'yoy'>('ytd');
+  const [expandedSegments, setExpandedSegments] = useState<Set<string>>(new Set());
+
   const palette = isDark ? CLA_CHART_COLORS.dark : CLA_CHART_COLORS.light;
   const segPalette = isDark ? SEGMENT_COLORS_DARK : SEGMENT_COLORS;
   const gridColor = isDark ? 'rgba(148,163,184,0.16)' : '#E2E8F0';
@@ -58,8 +68,29 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
 
   const scopeLabel =
     filters.tipoInstitucion === 'ALL' ? 'Sistema Financiero' : filters.tipoInstitucion;
+  const ytdTag = `vs ${data.ytdBaseLabel}`;
 
   const { scopeKpis, focusKpis } = data;
+
+  const toggleSegment = (seg: string) => {
+    setExpandedSegments((prev) => {
+      const next = new Set(prev);
+      if (next.has(seg)) next.delete(seg);
+      else next.add(seg);
+      return next;
+    });
+  };
+
+  const allExpanded =
+    data.segmentBreakdown.length > 0 && expandedSegments.size >= data.segmentBreakdown.length;
+
+  const toggleAllSegments = () => {
+    if (allExpanded) {
+      setExpandedSegments(new Set());
+    } else {
+      setExpandedSegments(new Set(data.segmentBreakdown.map((s) => s.tipo_institucion)));
+    }
+  };
 
   const columns: TableColumn<EntityComputedRow>[] = [
     {
@@ -104,8 +135,28 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
         ),
     },
     {
+      key: 'creditosYtd',
+      label: `Créd. ${ytdTag}`,
+      align: 'right',
+      sortValue: (r) => r.creditosYtdPct,
+      render: (r) => {
+        if (r.creditosYtdPct === null) return <span className="text-[var(--cla-text-muted)]">N/D</span>;
+        return (
+          <span
+            className={`cla-badge ${
+              r.creditosYtdPct >= 0 ? 'cla-badge-success' : 'cla-badge-danger'
+            }`}
+          >
+            {formatPercent(r.creditosYtdPct, 1, true)}
+          </span>
+        );
+      },
+      csvValue: (r) => (r.creditosYtdPct !== null ? Number(r.creditosYtdPct.toFixed(2)) : ''),
+      footerRender: () => formatPercent(scopeKpis.creditosYtd, 1, true),
+    },
+    {
       key: 'creditosYoy',
-      label: 'Cred. YoY %',
+      label: 'Créd. YoY %',
       align: 'right',
       sortValue: (r) => r.creditosYoyPct,
       render: (r) => {
@@ -125,7 +176,7 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
     },
     {
       key: 'creditosMom',
-      label: 'Cred. MoM %',
+      label: 'Créd. MoM %',
       align: 'right',
       sortValue: (r) => r.creditosMomPct,
       render: (r) => (
@@ -148,6 +199,26 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
           rows.reduce((s, r) => s + r.depositos, 0),
           { compact: true }
         ),
+    },
+    {
+      key: 'depositosYtd',
+      label: `Dep. ${ytdTag}`,
+      align: 'right',
+      sortValue: (r) => r.depositosYtdPct,
+      render: (r) => {
+        if (r.depositosYtdPct === null) return <span className="text-[var(--cla-text-muted)]">N/D</span>;
+        return (
+          <span
+            className={`cla-badge ${
+              r.depositosYtdPct >= 0 ? 'cla-badge-success' : 'cla-badge-danger'
+            }`}
+          >
+            {formatPercent(r.depositosYtdPct, 1, true)}
+          </span>
+        );
+      },
+      csvValue: (r) => (r.depositosYtdPct !== null ? Number(r.depositosYtdPct.toFixed(2)) : ''),
+      footerRender: () => formatPercent(scopeKpis.depositosYtd, 1, true),
     },
     {
       key: 'depositosYoy',
@@ -204,6 +275,9 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
   ];
 
   const hasYoYSeries = data.systemTimeSeries.some((d) => d.creditosYoy !== null);
+  const hasYtdSeries = data.systemTimeSeries.some((d) => d.creditosYtd !== null);
+
+  const canShowSegGrowth = segGrowthMode === 'ytd' ? data.hasYTD : data.hasYoY;
 
   return (
     <div className="space-y-5">
@@ -214,8 +288,9 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
           value={formatPEN(scopeKpis.creditos, { compact: true })}
           sublabel={`${scopeKpis.numEntidades} entidades activas en ${formatPeriodoLong(data.activePeriodoKey)}`}
           yoyPct={scopeKpis.creditosYoy}
-          momPct={scopeKpis.creditosMom}
           ytdPct={scopeKpis.creditosYtd}
+          ytdLabel={ytdTag}
+          momPct={scopeKpis.creditosMom}
           accent="default"
         />
 
@@ -224,8 +299,9 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
           value={formatPEN(scopeKpis.depositos, { compact: true })}
           sublabel={`LDR (Créd/Dep): ${formatPercent(scopeKpis.ldr, 1)}`}
           yoyPct={scopeKpis.depositosYoy}
-          momPct={scopeKpis.depositosMom}
           ytdPct={scopeKpis.depositosYtd}
+          ytdLabel={ytdTag}
+          momPct={scopeKpis.depositosMom}
           accent="cyan"
         />
 
@@ -238,8 +314,9 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
               : 'Sin presencia en el filtro actual'
           }
           yoyPct={focusKpis.present ? focusKpis.creditosYoy : null}
-          momPct={focusKpis.present ? focusKpis.creditosMom : null}
           ytdPct={focusKpis.present ? focusKpis.creditosYtd : null}
+          ytdLabel={ytdTag}
+          momPct={focusKpis.present ? focusKpis.creditosMom : null}
           accent="magenta"
           badgeTag="Entidad Foco"
         />
@@ -254,6 +331,8 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
           }
           deltaPp={focusKpis.present ? focusKpis.shareSegmentoCreditosDeltaPp : null}
           deltaPpLabel="YoY"
+          ytdDeltaPp={focusKpis.present ? focusKpis.shareSegmentoCreditosYtdDeltaPp : null}
+          ytdLabel={ytdTag}
           accent="green"
           progressPct={focusKpis.present ? focusKpis.shareSegmentoCreditos : null}
           progressLabel={`Cuota en ${focusKpis.tipo_institucion}`}
@@ -264,6 +343,8 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
           value={formatPEN(scopeKpis.creditosPorOficina, { compact: true })}
           sublabel={`Red: ${formatInt(scopeKpis.oficinas)} oficinas · Foco: ${formatPEN(focusKpis.creditosPorOficina, { compact: true })}/of.`}
           yoyPct={scopeKpis.creditosPorOficinaYoy}
+          ytdPct={scopeKpis.creditosPorOficinaYtd}
+          ytdLabel={ytdTag}
           accent="default"
         />
       </div>
@@ -279,6 +360,8 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
               </h3>
               <p className="text-xs text-[var(--cla-text-muted)]">
                 {scopeLabel} · {filters.departamento === 'ALL' ? 'Nivel Nacional' : filters.departamento}
+                {seriesMode === 'ytd' && ` · Crecimiento acumulado ${ytdTag}`}
+                {seriesMode === 'yoy' && ' · Variación interanual 12 meses (YoY)'}
               </p>
             </div>
             <div className="inline-flex rounded-md border border-[var(--cla-border)] overflow-hidden self-start">
@@ -295,6 +378,18 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
               </button>
               <button
                 type="button"
+                onClick={() => setSeriesMode('ytd')}
+                disabled={!hasYtdSeries}
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-40 ${
+                  seriesMode === 'ytd'
+                    ? 'bg-[var(--cla-navy-btn)] text-white'
+                    : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
+                }`}
+              >
+                {ytdTag} %
+              </button>
+              <button
+                type="button"
                 onClick={() => setSeriesMode('yoy')}
                 disabled={!hasYoYSeries}
                 className={`px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-40 ${
@@ -303,7 +398,7 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
                 }`}
               >
-                Crecimiento YoY %
+                YoY 12M %
               </button>
             </div>
           </div>
@@ -356,6 +451,48 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
                     fill="url(#gradDep)"
                   />
                 </AreaChart>
+              ) : seriesMode === 'ytd' ? (
+                <LineChart
+                  data={data.systemTimeSeries.filter((d) => d.creditosYtd !== null || d.depositosYtd !== null)}
+                  margin={{ top: 8, right: 12, left: 4, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                  <XAxis dataKey="label" tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <YAxis
+                    tickFormatter={(v) => `${Number(v).toFixed(0)}%`}
+                    tick={{ fill: axisColor, fontSize: 12 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={50}
+                  />
+                  <ReferenceLine y={0} stroke={axisColor} strokeDasharray="3 3" />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    formatter={(value: unknown, name: string) => [
+                      formatPercent(Number(value), 2, true),
+                      name,
+                    ]}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} />
+                  <Line
+                    type="monotone"
+                    dataKey="creditosYtd"
+                    name={`Créditos ${ytdTag} %`}
+                    stroke={palette[0]}
+                    strokeWidth={2.5}
+                    dot={{ r: 3.5 }}
+                    connectNulls
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="depositosYtd"
+                    name={`Depósitos ${ytdTag} %`}
+                    stroke={palette[1]}
+                    strokeWidth={2.5}
+                    dot={{ r: 3.5 }}
+                    connectNulls
+                  />
+                </LineChart>
               ) : (
                 <LineChart
                   data={data.systemTimeSeries.filter((d) => d.creditosYoy !== null || d.depositosYoy !== null)}
@@ -403,20 +540,48 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
           </div>
         </div>
 
-        {/* YoY Growth by Segment */}
+        {/* Growth by Segment (vs Dic 25 & YoY toggle) */}
         <div className="cla-card p-4 lg:col-span-5 flex flex-col">
-          <div className="mb-3">
-            <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
-              Crecimiento Interanual (YoY %) por Tipo de Institución
-            </h3>
-            <p className="text-xs text-[var(--cla-text-muted)]">
-              Comparativa de expansión de Créditos y Depósitos ({formatPeriodoLong(data.activePeriodoKey)} vs año ant.)
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-3">
+            <div>
+              <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
+                Crecimiento por Tipo de Institución
+              </h3>
+              <p className="text-xs text-[var(--cla-text-muted)]">
+                {segGrowthMode === 'ytd'
+                  ? `Crecimiento anual ${formatPeriodoLong(data.activePeriodoKey)} ${ytdTag}`
+                  : `Comparativa interanual YoY (${formatPeriodoLong(data.activePeriodoKey)} vs año ant.)`}
+              </p>
+            </div>
+            <div className="inline-flex rounded-md border border-[var(--cla-border)] overflow-hidden self-start shrink-0">
+              <button
+                type="button"
+                onClick={() => setSegGrowthMode('ytd')}
+                className={`px-2 py-1 text-xs font-semibold cursor-pointer ${
+                  segGrowthMode === 'ytd'
+                    ? 'bg-[var(--cla-navy-btn)] text-white'
+                    : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
+                }`}
+              >
+                {ytdTag}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSegGrowthMode('yoy')}
+                className={`px-2 py-1 text-xs font-semibold cursor-pointer ${
+                  segGrowthMode === 'yoy'
+                    ? 'bg-[var(--cla-navy-btn)] text-white'
+                    : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
+                }`}
+              >
+                YoY 12M
+              </button>
+            </div>
           </div>
 
-          {!data.hasYoY ? (
+          {!canShowSegGrowth ? (
             <div className="flex-1 flex items-center justify-center text-xs text-[var(--cla-text-muted)] text-center p-6">
-              Selecciona un periodo de 2026 (Ene 2026 en adelante) para comparar crecimiento interanual YoY frente a 2025.
+              Selecciona un periodo de 2026 (Ene 2026 en adelante) para comparar crecimiento anual frente a 2025.
             </div>
           ) : (
             <div className="h-[300px] w-full">
@@ -451,8 +616,18 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
                     ]}
                   />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
-                  <Bar dataKey="creditosYoy" name="Créditos YoY %" fill={palette[0]} radius={[0, 4, 4, 0]} />
-                  <Bar dataKey="depositosYoy" name="Depósitos YoY %" fill={palette[1]} radius={[0, 4, 4, 0]} />
+                  <Bar
+                    dataKey={segGrowthMode === 'ytd' ? 'creditosYtd' : 'creditosYoy'}
+                    name={segGrowthMode === 'ytd' ? `Créditos ${ytdTag} %` : 'Créditos YoY %'}
+                    fill={palette[0]}
+                    radius={[0, 4, 4, 0]}
+                  />
+                  <Bar
+                    dataKey={segGrowthMode === 'ytd' ? 'depositosYtd' : 'depositosYoy'}
+                    name={segGrowthMode === 'ytd' ? `Depósitos ${ytdTag} %` : 'Depósitos YoY %'}
+                    fill={palette[1]}
+                    radius={[0, 4, 4, 0]}
+                  />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -462,18 +637,38 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
 
       {/* Main Charts Row 2 */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Share by Segment Donut + Summary */}
-        <div className="cla-card p-4 lg:col-span-6">
-          <div className="mb-3">
-            <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
-              Estructura del Sistema por Tipo de Institución
-            </h3>
-            <p className="text-xs text-[var(--cla-text-muted)]">
-              Participación sobre el total de Créditos Directos ({formatPeriodoLong(data.activePeriodoKey)})
-            </p>
+        {/* Expandable Summary by Type of Institution + Donut */}
+        <div className="cla-card p-4 lg:col-span-7 flex flex-col">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
+                Resumen por Tipo de Empresa (Estructura del Sistema)
+              </h3>
+              <p className="text-xs text-[var(--cla-text-muted)]">
+                Haz clic en cualquier tipo de empresa para expandir sus entidades · Créditos Directos ({formatPeriodoLong(data.activePeriodoKey)})
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={toggleAllSegments}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--cla-border-strong)] bg-[var(--cla-bg)] hover:border-[var(--cla-blue)] text-xs font-semibold text-[var(--cla-text-secondary)] transition-colors cursor-pointer self-start shrink-0"
+            >
+              {allExpanded ? (
+                <>
+                  <ChevronsDownUp className="w-3.5 h-3.5" />
+                  <span>Colapsar todo</span>
+                </>
+              ) : (
+                <>
+                  <ChevronsUpDown className="w-3.5 h-3.5" />
+                  <span>Expandir todo</span>
+                </>
+              )}
+            </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-            <div className="sm:col-span-5 h-[220px]">
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+            <div className="md:col-span-4 h-[215px]">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
@@ -482,14 +677,16 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
                     nameKey="tipo_institucion"
                     cx="50%"
                     cy="50%"
-                    innerRadius={52}
-                    outerRadius={84}
+                    innerRadius={48}
+                    outerRadius={80}
                     paddingAngle={2}
                   >
                     {data.segmentBreakdown.map((entry, idx) => (
                       <Cell
                         key={entry.tipo_institucion}
                         fill={segPalette[entry.tipo_institucion] ?? palette[idx % palette.length]}
+                        cursor="pointer"
+                        onClick={() => toggleSegment(entry.tipo_institucion)}
                       />
                     ))}
                   </Pie>
@@ -504,34 +701,117 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
               </ResponsiveContainer>
             </div>
 
-            <div className="sm:col-span-7 space-y-2">
+            <div className="md:col-span-8 space-y-1.5">
               {data.segmentBreakdown.map((seg, idx) => {
                 const color = segPalette[seg.tipo_institucion] ?? palette[idx % palette.length];
+                const isExpanded = expandedSegments.has(seg.tipo_institucion);
+
                 return (
                   <div
                     key={seg.tipo_institucion}
-                    className="flex items-center justify-between text-xs py-1.5 px-2 rounded-md bg-[var(--cla-bg)] border border-[var(--cla-border)] cla-tabular"
+                    className="rounded-lg border border-[var(--cla-border)] bg-[var(--cla-bg)] overflow-hidden transition-colors"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: color }}
-                      />
-                      <span className="font-semibold text-[var(--cla-text)] truncate">
-                        {seg.tipo_institucion}
-                      </span>
-                      <span className="text-[11px] text-[var(--cla-text-muted)]">
-                        ({seg.numEntidades})
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <span className="font-bold text-[var(--cla-text-heading)]">
-                        {formatPEN(seg.creditos, { compact: true })}
-                      </span>
-                      <span className="w-12 text-right font-semibold text-[var(--cla-text-secondary)]">
-                        {formatPercent(seg.shareCreditos, 1)}
-                      </span>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleSegment(seg.tipo_institucion)}
+                      aria-expanded={isExpanded}
+                      className="w-full flex items-center justify-between gap-2 text-xs py-2 px-2.5 hover:bg-[var(--cla-surface-hover)] transition-colors cursor-pointer cla-tabular text-left"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {isExpanded ? (
+                          <ChevronDown className="w-3.5 h-3.5 text-[var(--cla-blue)] shrink-0" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5 text-[var(--cla-text-muted)] shrink-0" />
+                        )}
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: color }}
+                        />
+                        <span className="font-bold text-[var(--cla-text-heading)] truncate">
+                          {seg.tipo_institucion}
+                        </span>
+                        <span className="text-[11px] text-[var(--cla-text-muted)] shrink-0">
+                          ({seg.numEntidades})
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span className="font-bold text-[var(--cla-text-heading)]">
+                          {formatPEN(seg.creditos, { compact: true })}
+                        </span>
+                        <span className="w-11 text-right font-semibold text-[var(--cla-text-secondary)]">
+                          {formatPercent(seg.shareCreditos, 1)}
+                        </span>
+                        {seg.creditosYtd !== null ? (
+                          <span
+                            title={`Crecimiento ${ytdTag}`}
+                            className={`cla-badge text-[11px] min-w-[60px] justify-center ${
+                              seg.creditosYtd >= 0 ? 'cla-badge-success' : 'cla-badge-danger'
+                            }`}
+                          >
+                            {formatPercent(seg.creditosYtd, 1, true)}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-[var(--cla-text-muted)] min-w-[44px] text-right">
+                            N/D
+                          </span>
+                        )}
+                      </div>
+                    </button>
+
+                    {isExpanded && (
+                      <div className="border-t border-[var(--cla-border)] bg-[var(--cla-surface)] max-h-60 overflow-y-auto">
+                        <div className="grid grid-cols-12 gap-1 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--cla-text-muted)] border-b border-[var(--cla-border)] bg-[var(--cla-table-stripe)]">
+                          <span className="col-span-5">Empresa</span>
+                          <span className="col-span-3 text-right">Créditos</span>
+                          <span className="col-span-2 text-right">% Tipo</span>
+                          <span className="col-span-2 text-right">{ytdTag}</span>
+                        </div>
+                        <div className="divide-y divide-[var(--cla-border)]">
+                          {seg.entities.map((ent) => (
+                            <div
+                              key={ent.empresa}
+                              onClick={() =>
+                                onInspectCompany ? onInspectCompany(ent.empresa) : onSelectFocusEntity(ent.empresa)
+                              }
+                              title={`Ver análisis detallado de ${ent.empresa}`}
+                              className={`grid grid-cols-12 gap-1 items-center px-3 py-1.5 text-xs cla-tabular cursor-pointer transition-colors hover:bg-[var(--cla-surface-hover)] ${
+                                ent.isFocus ? 'bg-[var(--cla-info-bg)] font-semibold' : ''
+                              }`}
+                            >
+                              <div className="col-span-5 flex items-center gap-1.5 min-w-0">
+                                <span className="truncate text-[var(--cla-text)]" title={ent.empresa}>
+                                  {ent.empresa}
+                                </span>
+                                {ent.isFocus && (
+                                  <span className="px-1 py-0.2 text-[9px] font-bold uppercase rounded bg-[#FA1C71] text-white shrink-0">
+                                    Foco
+                                  </span>
+                                )}
+                                <ArrowUpRight className="w-3 h-3 text-[var(--cla-text-muted)] shrink-0 opacity-60" />
+                              </div>
+                              <span className="col-span-3 text-right font-semibold text-[var(--cla-text-heading)]">
+                                {formatPEN(ent.creditos, { compact: true })}
+                              </span>
+                              <span className="col-span-2 text-right text-[var(--cla-text-secondary)]">
+                                {formatPercent(ent.shareCreditosSegmento, 1)}
+                              </span>
+                              <span
+                                className={`col-span-2 text-right font-semibold ${
+                                  ent.creditosYtdPct === null
+                                    ? 'text-[var(--cla-text-muted)]'
+                                    : ent.creditosYtdPct >= 0
+                                      ? 'text-[var(--cla-green)]'
+                                      : 'text-[var(--cla-magenta)]'
+                                }`}
+                              >
+                                {formatPercent(ent.creditosYtdPct, 1, true)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -540,16 +820,16 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
         </div>
 
         {/* Productivity per Office by Segment */}
-        <div className="cla-card p-4 lg:col-span-6 flex flex-col">
+        <div className="cla-card p-4 lg:col-span-5 flex flex-col">
           <div className="mb-3">
             <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
               Productividad Promedio por Oficina según Segmento
             </h3>
             <p className="text-xs text-[var(--cla-text-muted)]">
-              Saldo promedio de Créditos y Depósitos por agencia operativa (S/ por oficina)
+              Saldo promedio de Créditos por agencia operativa (S/ por oficina)
             </p>
           </div>
-          <div className="h-[220px] w-full">
+          <div className="h-[220px] w-full flex-1">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.segmentBreakdown} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
@@ -580,11 +860,7 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
                   fill={palette[0]}
                   radius={[4, 4, 0, 0]}
                 />
-                <Bar
-                  dataKey="oficinas"
-                  name="N° Oficinas"
-                  hide
-                />
+                <Bar dataKey="oficinas" name="N° Oficinas" hide />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -594,7 +870,7 @@ export function PanoramaTab({ data, filters, isDark, onSelectFocusEntity }: Pano
       {/* Executive Entity Table */}
       <ExecutiveTable
         title={`Ranking de Entidades — ${scopeLabel} (${formatPeriodoLong(data.activePeriodoKey)})`}
-        subtitle="Haz clic en cualquier fila para convertirla en Entidad Foco de benchmarking · Montos en Soles (convertidos desde miles SBS)"
+        subtitle={`Haz clic en cualquier fila para convertirla en Entidad Foco · Crecimiento anual ${ytdTag} y YoY (12M) · Montos en Soles`}
         rows={data.entitiesInScope}
         columns={columns}
         rowKey={(r) => `${r.tipo_institucion}-${r.empresa}`}

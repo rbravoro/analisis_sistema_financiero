@@ -41,7 +41,8 @@ interface BenchmarkingTabProps {
 }
 
 export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps) {
-  const [trendMode, setTrendMode] = useState<'index' | 'yoy'>('index');
+  const [trendMode, setTrendMode] = useState<'index' | 'ytd' | 'yoy'>('index');
+  const [scatterGrowthMode, setScatterGrowthMode] = useState<'ytd' | 'yoy'>('ytd');
   const palette = isDark ? CLA_CHART_COLORS.dark : CLA_CHART_COLORS.light;
   const gridColor = isDark ? 'rgba(148,163,184,0.16)' : '#E2E8F0';
   const axisColor = isDark ? '#94A3B8' : '#64748B';
@@ -53,6 +54,7 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
     fontSize: 12,
   };
 
+  const ytdTag = `vs ${data.ytdBaseLabel}`;
   const { focusKpis, benchmarkEntities } = data;
 
   const peerStats = useMemo(() => {
@@ -74,19 +76,29 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
     focusKpis.creditosYoy !== null && segmentRow?.creditosYoy !== null && segmentRow?.creditosYoy !== undefined
       ? focusKpis.creditosYoy - segmentRow.creditosYoy
       : null;
+  const spreadYtdVsSegmentPp =
+    focusKpis.creditosYtd !== null && segmentRow?.creditosYtd !== null && segmentRow?.creditosYtd !== undefined
+      ? focusKpis.creditosYtd - segmentRow.creditosYtd
+      : null;
 
   const scatterData = useMemo(() => {
     return benchmarkEntities
-      .filter((e) => e.creditosYoyPct !== null && e.creditosPorOficina !== null)
-      .map((e) => ({
-        empresa: e.empresa,
-        tipo: e.tipo_institucion,
-        yoy: Number((e.creditosYoyPct ?? 0).toFixed(2)),
-        prodMillones: Number(((e.creditosPorOficina ?? 0) / 1000).toFixed(2)), // in S/ Millions per office
-        creditos: e.creditos,
-        isFocus: e.isFocus,
-      }));
-  }, [benchmarkEntities]);
+      .filter((e) => {
+        const g = scatterGrowthMode === 'ytd' ? e.creditosYtdPct : e.creditosYoyPct;
+        return g !== null && e.creditosPorOficina !== null;
+      })
+      .map((e) => {
+        const g = scatterGrowthMode === 'ytd' ? e.creditosYtdPct : e.creditosYoyPct;
+        return {
+          empresa: e.empresa,
+          tipo: e.tipo_institucion,
+          growth: Number((g ?? 0).toFixed(2)),
+          prodMillones: Number(((e.creditosPorOficina ?? 0) / 1000).toFixed(2)), // in S/ Millions per office
+          creditos: e.creditos,
+          isFocus: e.isFocus,
+        };
+      });
+  }, [benchmarkEntities, scatterGrowthMode]);
 
   const barEntities = useMemo(() => {
     return [...benchmarkEntities].sort((a, b) => b.creditos - a.creditos).slice(0, 12);
@@ -127,8 +139,23 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
       footerRender: (rows) => formatPEN(rows.reduce((s, r) => s + r.creditos, 0), { compact: true }),
     },
     {
+      key: 'credYtd',
+      label: `Créd. ${ytdTag}`,
+      align: 'right',
+      sortValue: (r) => r.creditosYtdPct,
+      render: (r) =>
+        r.creditosYtdPct === null ? (
+          <span className="text-[var(--cla-text-muted)]">N/D</span>
+        ) : (
+          <span className={`cla-badge ${r.creditosYtdPct >= 0 ? 'cla-badge-success' : 'cla-badge-danger'}`}>
+            {formatPercent(r.creditosYtdPct, 1, true)}
+          </span>
+        ),
+      csvValue: (r) => (r.creditosYtdPct !== null ? Number(r.creditosYtdPct.toFixed(2)) : ''),
+    },
+    {
       key: 'credYoy',
-      label: 'Cred. YoY %',
+      label: 'Créd. YoY %',
       align: 'right',
       sortValue: (r) => r.creditosYoyPct,
       render: (r) =>
@@ -142,14 +169,6 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
       csvValue: (r) => (r.creditosYoyPct !== null ? Number(r.creditosYoyPct.toFixed(2)) : ''),
     },
     {
-      key: 'credYtd',
-      label: 'Cred. YTD %',
-      align: 'right',
-      sortValue: (r) => r.creditosYtdPct,
-      render: (r) => formatPercent(r.creditosYtdPct, 1, true),
-      csvValue: (r) => (r.creditosYtdPct !== null ? Number(r.creditosYtdPct.toFixed(2)) : ''),
-    },
-    {
       key: 'depositos',
       label: 'Depósitos',
       align: 'right',
@@ -159,6 +178,21 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
       footerRender: (rows) => formatPEN(rows.reduce((s, r) => s + r.depositos, 0), { compact: true }),
     },
     {
+      key: 'depYtd',
+      label: `Dep. ${ytdTag}`,
+      align: 'right',
+      sortValue: (r) => r.depositosYtdPct,
+      render: (r) =>
+        r.depositosYtdPct === null ? (
+          <span className="text-[var(--cla-text-muted)]">N/D</span>
+        ) : (
+          <span className={`cla-badge ${r.depositosYtdPct >= 0 ? 'cla-badge-success' : 'cla-badge-danger'}`}>
+            {formatPercent(r.depositosYtdPct, 1, true)}
+          </span>
+        ),
+      csvValue: (r) => (r.depositosYtdPct !== null ? Number(r.depositosYtdPct.toFixed(2)) : ''),
+    },
+    {
       key: 'shareSeg',
       label: 'Share Seg.',
       align: 'right',
@@ -166,13 +200,13 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
       render: (r) => (
         <div className="flex flex-col items-end">
           <span className="font-semibold">{formatPercent(r.shareCreditosSegmento, 1)}</span>
-          {r.shareCreditosSegmentoDeltaPp !== null && (
+          {r.shareCreditosSegmentoYtdDeltaPp !== null && (
             <span
               className={`text-[11px] ${
-                r.shareCreditosSegmentoDeltaPp >= 0 ? 'text-[var(--cla-green)]' : 'text-[var(--cla-magenta)]'
+                r.shareCreditosSegmentoYtdDeltaPp >= 0 ? 'text-[var(--cla-green)]' : 'text-[var(--cla-magenta)]'
               }`}
             >
-              {formatPP(r.shareCreditosSegmentoDeltaPp, 2)}
+              {formatPP(r.shareCreditosSegmentoYtdDeltaPp, 2)} ({data.ytdBaseLabel})
             </span>
           )}
         </div>
@@ -219,18 +253,21 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
               : 'No registra saldo en el filtro actual'
           }
           yoyPct={focusKpis.present ? focusKpis.creditosYoy : null}
-          momPct={focusKpis.present ? focusKpis.creditosMom : null}
           ytdPct={focusKpis.present ? focusKpis.creditosYtd : null}
+          ytdLabel={ytdTag}
+          momPct={focusKpis.present ? focusKpis.creditosMom : null}
           accent="magenta"
           badgeTag="Entidad Foco"
         />
 
         <KpiCard
-          label={`Diferencial YoY vs ${focusKpis.tipo_institucion}`}
-          value={spreadVsSegmentPp !== null ? formatPP(spreadVsSegmentPp, 1) : 'N/D'}
-          sublabel={`Foco: ${formatPercent(focusKpis.creditosYoy, 1, true)} vs Seg: ${formatPercent(segmentRow?.creditosYoy, 1, true)}`}
+          label={`Diferencial vs ${focusKpis.tipo_institucion}`}
+          value={spreadYtdVsSegmentPp !== null ? formatPP(spreadYtdVsSegmentPp, 1) : spreadVsSegmentPp !== null ? formatPP(spreadVsSegmentPp, 1) : 'N/D'}
+          sublabel={`${ytdTag}: Foco ${formatPercent(focusKpis.creditosYtd, 1, true)} vs Seg ${formatPercent(segmentRow?.creditosYtd, 1, true)}`}
           deltaPp={spreadVsSegmentPp}
-          deltaPpLabel="brecha"
+          deltaPpLabel="YoY"
+          ytdDeltaPp={spreadYtdVsSegmentPp}
+          ytdLabel={ytdTag}
           accent="default"
         />
 
@@ -240,6 +277,8 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
           sublabel={`Depósitos: ${formatPercent(focusKpis.shareSegmentoDepositos, 2)} del segmento`}
           deltaPp={focusKpis.shareSegmentoCreditosDeltaPp}
           deltaPpLabel="YoY"
+          ytdDeltaPp={focusKpis.shareSegmentoCreditosYtdDeltaPp}
+          ytdLabel={ytdTag}
           accent="cyan"
           progressPct={focusKpis.present ? focusKpis.shareSegmentoCreditos : null}
           progressLabel="Participación en Créditos"
@@ -251,6 +290,8 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
           sublabel={`Promedio pares (${peerStats.count}): ${formatPEN(peerStats.avgProd, { compact: true })}/ofic.`}
           yoyPct={focusKpis.oficinasYoy}
           yoyLabel="Ofic. YoY"
+          ytdPct={focusKpis.creditosPorOficinaYtd}
+          ytdLabel={`Prod. ${ytdTag}`}
           accent="green"
         />
       </div>
@@ -266,7 +307,9 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
               <p className="text-xs text-[var(--cla-text-muted)]">
                 {trendMode === 'index'
                   ? 'Índice Base 100 al inicio del rango seleccionado (Créditos Directos)'
-                  : 'Evolución mensual de la tasa interanual YoY %'}
+                  : trendMode === 'ytd'
+                    ? `Crecimiento acumulado ${ytdTag} (%) a lo largo de los meses`
+                    : 'Evolución mensual de la tasa interanual YoY 12M %'}
               </p>
             </div>
             <div className="inline-flex rounded-md border border-[var(--cla-border)] overflow-hidden self-start">
@@ -283,6 +326,17 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
               </button>
               <button
                 type="button"
+                onClick={() => setTrendMode('ytd')}
+                className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                  trendMode === 'ytd'
+                    ? 'bg-[var(--cla-navy-btn)] text-white'
+                    : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
+                }`}
+              >
+                {ytdTag} %
+              </button>
+              <button
+                type="button"
                 onClick={() => setTrendMode('yoy')}
                 className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
                   trendMode === 'yoy'
@@ -290,7 +344,7 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
                     : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
                 }`}
               >
-                YoY %
+                YoY 12M %
               </button>
             </div>
           </div>
@@ -347,6 +401,66 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
                     type="monotone"
                     dataKey="systemIndex"
                     name="Sistema Total"
+                    stroke={palette[0]}
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls
+                  />
+                </LineChart>
+              ) : trendMode === 'ytd' ? (
+                <LineChart
+                  data={data.benchmarkTimeSeries.filter(
+                    (d) => d.focusYtd !== null || d.segmentYtd !== null || d.systemYtd !== null
+                  )}
+                  margin={{ top: 8, right: 12, left: 4, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                  <XAxis dataKey="label" tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <YAxis
+                    tickFormatter={(v) => `${Number(v).toFixed(0)}%`}
+                    tick={{ fill: axisColor, fontSize: 12 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={48}
+                  />
+                  <ReferenceLine y={0} stroke={axisColor} strokeDasharray="3 3" />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    formatter={(value: unknown, name: string) => [formatPercent(Number(value), 2, true), name]}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Line
+                    type="monotone"
+                    dataKey="focusYtd"
+                    name={`${focusKpis.empresa} ${ytdTag}`}
+                    stroke="#FA1C71"
+                    strokeWidth={3}
+                    dot={{ r: 3.5 }}
+                    connectNulls
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="peersYtd"
+                    name={`Pares ${ytdTag}`}
+                    stroke="#00C8FF"
+                    strokeWidth={2.2}
+                    dot={{ r: 2.5 }}
+                    connectNulls
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="segmentYtd"
+                    name={`${focusKpis.tipo_institucion} ${ytdTag}`}
+                    stroke={palette[3]}
+                    strokeWidth={2}
+                    strokeDasharray="4 4"
+                    dot={false}
+                    connectNulls
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="systemYtd"
+                    name={`Sistema Total ${ytdTag}`}
                     stroke={palette[0]}
                     strokeWidth={2}
                     dot={false}
@@ -459,18 +573,44 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
       {/* Row 2: Scatter Competitive Matrix + Direct Peer Volume Comparison */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="cla-card p-4 lg:col-span-6 flex flex-col">
-          <div className="mb-3">
-            <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
-              Matriz Competitiva: Crecimiento YoY % vs Productividad por Oficina
-            </h3>
-            <p className="text-xs text-[var(--cla-text-muted)]">
-              Eje X: Créditos promedio por oficina (S/ Millones) · Eje Y: Crecimiento YoY % · Foco en fucsia
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-3">
+            <div>
+              <h3 className="text-sm font-bold text-[var(--cla-text-heading)]">
+                Matriz Competitiva: Crecimiento {scatterGrowthMode === 'ytd' ? ytdTag : 'YoY'} vs Productividad
+              </h3>
+              <p className="text-xs text-[var(--cla-text-muted)]">
+                Eje X: Créditos por oficina (S/ M) · Eje Y: Crecimiento {scatterGrowthMode === 'ytd' ? ytdTag : 'YoY 12M'} % · Foco en fucsia
+              </p>
+            </div>
+            <div className="inline-flex rounded-md border border-[var(--cla-border)] overflow-hidden self-start shrink-0">
+              <button
+                type="button"
+                onClick={() => setScatterGrowthMode('ytd')}
+                className={`px-2 py-1 text-xs font-semibold cursor-pointer ${
+                  scatterGrowthMode === 'ytd'
+                    ? 'bg-[var(--cla-navy-btn)] text-white'
+                    : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
+                }`}
+              >
+                {ytdTag}
+              </button>
+              <button
+                type="button"
+                onClick={() => setScatterGrowthMode('yoy')}
+                className={`px-2 py-1 text-xs font-semibold cursor-pointer ${
+                  scatterGrowthMode === 'yoy'
+                    ? 'bg-[var(--cla-navy-btn)] text-white'
+                    : 'bg-[var(--cla-bg)] text-[var(--cla-text-secondary)]'
+                }`}
+              >
+                YoY 12M
+              </button>
+            </div>
           </div>
 
           {scatterData.length === 0 ? (
             <div className="flex-1 flex items-center justify-center text-xs text-[var(--cla-text-muted)] p-8 text-center">
-              Se requiere un periodo con historial interanual (2026) para graficar la matriz Crecimiento YoY vs Productividad.
+              Se requiere un periodo de 2026 para graficar la matriz Crecimiento vs Productividad.
             </div>
           ) : (
             <div className="h-[290px] w-full">
@@ -493,8 +633,8 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
                   />
                   <YAxis
                     type="number"
-                    dataKey="yoy"
-                    name="Crecimiento YoY"
+                    dataKey="growth"
+                    name="Crecimiento"
                     unit="%"
                     tick={{ fill: axisColor, fontSize: 12 }}
                     width={52}
@@ -511,7 +651,10 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
                           <div className="font-bold text-[#00C8FF]">{pt.empresa}</div>
                           <div className="text-[11px] text-sky-200 mb-1">{pt.tipo}</div>
                           <div>Créditos: {formatPEN(pt.creditos, { compact: true })}</div>
-                          <div>Crec. YoY: {formatPercent(pt.yoy, 1, true)}</div>
+                          <div>
+                            Crec. {scatterGrowthMode === 'ytd' ? ytdTag : 'YoY'}:{' '}
+                            {formatPercent(pt.growth, 1, true)}
+                          </div>
                           <div>Créd/Oficina: S/ {pt.prodMillones.toFixed(2)}M</div>
                         </div>
                       );
@@ -590,7 +733,7 @@ export function BenchmarkingTab({ data, filters, isDark }: BenchmarkingTabProps)
       {/* Benchmarking Executive Table */}
       <ExecutiveTable
         title={`Tabla Comparativa de Benchmarking — ${focusKpis.empresa} vs Pares`}
-        subtitle={`Corte: ${formatPeriodoLong(data.activePeriodoKey)} · Personaliza el grupo de pares en el panel lateral izquierdo`}
+        subtitle={`Corte: ${formatPeriodoLong(data.activePeriodoKey)} · Incluye crecimiento anual ${ytdTag} y YoY (12M)`}
         rows={benchmarkEntities}
         columns={columns}
         rowKey={(r) => r.empresa}

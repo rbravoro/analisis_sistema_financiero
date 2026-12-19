@@ -15,15 +15,16 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const { prevYearKey } = getComparisonPeriodKeys(periodoKey);
+    const { prevYearKey, ytdBaseKey } = getComparisonPeriodKeys(periodoKey);
     const rows = await getGeoDrilldownRows({
-      periodoKeys: [periodoKey, prevYearKey],
+      periodoKeys: [periodoKey, prevYearKey, ytdBaseKey],
       departamento,
       tipoInstitucion,
     });
     return NextResponse.json({
       periodoKey,
       prevYearKey,
+      ytdBaseKey,
       departamento,
       rows,
     });

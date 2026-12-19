@@ -9,9 +9,9 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: 'Crecimiento del Sistema Financiero Peruano · Los Andes',
+  title: 'Crecimiento del Sistema Financiero Peruano · Inteligencia de Mercado SBS',
   description:
-    'Dashboard ejecutivo de inteligencia de mercado, crecimiento SBS y benchmarking competitivo en formato corporativo CLA (Caja Los Andes).',
+    'Dashboard ejecutivo de inteligencia de mercado, crecimiento SBS y benchmarking competitivo del sistema financiero peruano.',
 };
 
 export default function RootLayout({

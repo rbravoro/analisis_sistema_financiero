@@ -15,6 +15,7 @@ import { ChevronRight, Loader2, MapPin } from 'lucide-react';
 import {
   computeDepartmentSummary,
   DepartmentAggRow,
+  getComparisonPeriodKeys,
   getCreditosByMoneda,
   getDepositosByMoneda,
 } from '@/lib/analytics';
@@ -27,6 +28,7 @@ import {
   formatPEN,
   formatPercent,
   formatPeriodoLong,
+  formatPeriodoShort,
 } from '@/lib/format';
 import { MapMetric, PeruChoroplethMap } from '@/components/PeruChoroplethMap';
 import { ExecutiveTable, TableColumn } from '@/components/ExecutiveTable';
@@ -39,12 +41,14 @@ interface GeografiaTabProps {
 interface GeoSummaryPayload {
   periodoKey: number;
   prevYearKey: number;
+  ytdBaseKey: number;
   rows: SbsEntidadDeptoRow[];
 }
 
 interface GeoDrilldownPayload {
   periodoKey: number;
   prevYearKey: number;
+  ytdBaseKey: number;
   departamento: string;
   rows: SbsGeoDetalleRow[];
 }
@@ -53,6 +57,7 @@ interface DistrictComputedRow {
   provincia: string;
   distrito: string;
   creditos: number;
+  creditosYtd: number | null;
   creditosYoy: number | null;
   depositos: number;
   oficinas: number;
@@ -137,11 +142,16 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
     };
   }, [filters.periodoKey, selectedDepto, filters.tipoInstitucion]);
 
+  const ytdBaseKey = summary?.ytdBaseKey ?? getComparisonPeriodKeys(filters.periodoKey).ytdBaseKey;
+  const ytdBaseLabel = formatPeriodoShort(ytdBaseKey);
+  const ytdTag = `vs ${ytdBaseLabel}`;
+
   const deptSummary = useMemo(() => {
     if (!summary) return null;
     return computeDepartmentSummary(summary.rows, {
       periodoKey: summary.periodoKey,
       prevYearKey: summary.prevYearKey,
+      ytdBaseKey: summary.ytdBaseKey,
       tipoInstitucion: filters.tipoInstitucion,
       entidadFoco: filters.entidadFoco,
       moneda: filters.moneda,
@@ -162,6 +172,7 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
 
     const cur = drilldown.rows.filter((r) => r.periodo_key === drilldown.periodoKey);
     const py = drilldown.rows.filter((r) => r.periodo_key === drilldown.prevYearKey);
+    const ytd = drilldown.rows.filter((r) => r.periodo_key === drilldown.ytdBaseKey);
 
     const provMap = new Map<string, { provincia: string; creditos: number; focusCreditos: number; oficinas: number }>();
     const distMap = new Map<
@@ -178,10 +189,16 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
       }
     >();
     const distPyMap = new Map<string, number>();
+    const distYtdMap = new Map<string, number>();
 
     for (const r of py) {
       const key = `${r.provincia}|||${r.distrito}`;
       distPyMap.set(key, (distPyMap.get(key) ?? 0) + getCreditosByMoneda(r, filters.moneda));
+    }
+
+    for (const r of ytd) {
+      const key = `${r.provincia}|||${r.distrito}`;
+      distYtdMap.set(key, (distYtdMap.get(key) ?? 0) + getCreditosByMoneda(r, filters.moneda));
     }
 
     for (const r of cur) {
@@ -229,10 +246,12 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
     const distritosRows: DistrictComputedRow[] = Array.from(distMap.entries())
       .map(([key, d]) => {
         const pyCred = distPyMap.get(key) ?? null;
+        const ytdCred = distYtdMap.get(key) ?? null;
         return {
           provincia: d.provincia,
           distrito: d.distrito,
           creditos: d.creditos,
+          creditosYtd: calcGrowthPct(d.creditos, ytdCred),
           creditosYoy: calcGrowthPct(d.creditos, pyCred),
           depositos: d.depositos,
           oficinas: d.oficinas,
@@ -295,6 +314,21 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
       render: (r) => <span className="font-semibold">{formatPEN(r.creditos, { compact: true })}</span>,
       csvValue: (r) => Math.round(r.creditos * 1000),
       footerRender: (rows) => formatPEN(rows.reduce((s, r) => s + r.creditos, 0), { compact: true }),
+    },
+    {
+      key: 'creditosYtd',
+      label: `Créd. ${ytdTag}`,
+      align: 'right',
+      sortValue: (r) => r.creditosYtd,
+      render: (r) =>
+        r.creditosYtd === null ? (
+          <span className="text-[var(--cla-text-muted)]">N/D</span>
+        ) : (
+          <span className={`cla-badge ${r.creditosYtd >= 0 ? 'cla-badge-success' : 'cla-badge-danger'}`}>
+            {formatPercent(r.creditosYtd, 1, true)}
+          </span>
+        ),
+      csvValue: (r) => (r.creditosYtd !== null ? Number(r.creditosYtd.toFixed(2)) : ''),
     },
     {
       key: 'creditosYoy',
@@ -399,6 +433,21 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
       footerRender: (rows) => formatPEN(rows.reduce((s, r) => s + r.creditos, 0), { compact: true }),
     },
     {
+      key: 'ytd',
+      label: `Créd. ${ytdTag}`,
+      align: 'right',
+      sortValue: (r) => r.creditosYtd,
+      render: (r) =>
+        r.creditosYtd === null ? (
+          <span className="text-[var(--cla-text-muted)]">N/D</span>
+        ) : (
+          <span className={`cla-badge ${r.creditosYtd >= 0 ? 'cla-badge-success' : 'cla-badge-danger'}`}>
+            {formatPercent(r.creditosYtd, 1, true)}
+          </span>
+        ),
+      csvValue: (r) => (r.creditosYtd !== null ? Number(r.creditosYtd.toFixed(2)) : ''),
+    },
+    {
       key: 'yoy',
       label: 'Créd. YoY %',
       align: 'right',
@@ -491,6 +540,7 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
               metric={mapMetric}
               onChangeMetric={setMapMetric}
               entidadFoco={filters.entidadFoco}
+              ytdBaseLabel={ytdBaseLabel}
               isDark={isDark}
             />
           )}
@@ -522,12 +572,15 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
                   </div>
                   <div
                     className={`text-[11px] font-semibold ${
-                      (selectedDeptObj.creditosYoy ?? 0) >= 0
+                      (selectedDeptObj.creditosYtd ?? 0) >= 0
                         ? 'text-[var(--cla-green)]'
                         : 'text-[var(--cla-magenta)]'
                     }`}
                   >
-                    YoY {formatPercent(selectedDeptObj.creditosYoy, 1, true)}
+                    {ytdTag}: {formatPercent(selectedDeptObj.creditosYtd, 1, true)}
+                  </div>
+                  <div className="text-[10px] text-[var(--cla-text-muted)]">
+                    YoY: {formatPercent(selectedDeptObj.creditosYoy, 1, true)}
                   </div>
                 </div>
 
@@ -562,8 +615,17 @@ export function GeografiaTab({ filters, isDark }: GeografiaTabProps) {
                       ? formatPercent(selectedDeptObj.focusShareDepto, 2)
                       : '0.0%'}
                   </div>
-                  <div className="text-[11px] text-[var(--cla-text-muted)]">
-                    YoY {formatPercent(selectedDeptObj.focusCreditosYoy, 1, true)}
+                  <div
+                    className={`text-[11px] font-semibold ${
+                      (selectedDeptObj.focusCreditosYtd ?? 0) >= 0
+                        ? 'text-[var(--cla-green)]'
+                        : 'text-[var(--cla-magenta)]'
+                    }`}
+                  >
+                    {ytdTag}: {formatPercent(selectedDeptObj.focusCreditosYtd, 1, true)}
+                  </div>
+                  <div className="text-[10px] text-[var(--cla-text-muted)]">
+                    YoY: {formatPercent(selectedDeptObj.focusCreditosYoy, 1, true)}
                   </div>
                 </div>
               </div>

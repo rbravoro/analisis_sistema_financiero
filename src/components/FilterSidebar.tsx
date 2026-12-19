@@ -4,11 +4,10 @@ import React, { useMemo, useState } from 'react';
 import {
   Building2,
   Calendar,
-  ChevronLeft,
-  ChevronRight,
   Coins,
   Filter,
   MapPin,
+  PanelLeftClose,
   RotateCcw,
   Search,
   Users,
@@ -110,10 +109,11 @@ export function FilterSidebar({
           <button
             type="button"
             onClick={onToggleCollapse}
-            title="Colapsar panel"
-            className="hidden lg:inline-flex p-1.5 rounded hover:bg-[var(--cla-surface-hover)] text-[var(--cla-text-muted)] hover:text-[var(--cla-text)] cursor-pointer"
+            title="Ocultar barra de filtros"
+            aria-label="Ocultar barra de filtros"
+            className="hidden lg:inline-flex items-center gap-1 px-1.5 py-1 rounded hover:bg-[var(--cla-surface-hover)] text-[var(--cla-text-muted)] hover:text-[var(--cla-text)] transition-colors cursor-pointer text-[11px] font-medium"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <PanelLeftClose className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -339,28 +339,12 @@ export function FilterSidebar({
 
   return (
     <>
-      {/* Desktop collapsible sidebar */}
-      <aside
-        className={`hidden lg:flex flex-col shrink-0 transition-all duration-200 cla-card sticky top-4 max-h-[calc(100vh-2rem)] overflow-hidden ${
-          collapsed ? 'w-12' : 'w-[260px]'
-        }`}
-      >
-        {collapsed ? (
-          <div className="flex flex-col items-center py-3 gap-3">
-            <button
-              type="button"
-              onClick={onToggleCollapse}
-              title="Expandir filtros"
-              className="p-2 rounded-md hover:bg-[var(--cla-surface-hover)] text-[var(--cla-navy)] dark:text-[var(--cla-cyan)] cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-            <Filter className="w-4 h-4 text-[var(--cla-text-muted)]" />
-          </div>
-        ) : (
-          content
-        )}
-      </aside>
+      {/* Desktop hideable sidebar (0px when hidden) */}
+      {!collapsed && (
+        <aside className="hidden lg:flex flex-col shrink-0 w-[260px] cla-card sticky top-[76px] max-h-[calc(100vh-5.5rem)] overflow-hidden">
+          {content}
+        </aside>
+      )}
 
       {/* Mobile slide-over drawer */}
       {mobileOpen && (

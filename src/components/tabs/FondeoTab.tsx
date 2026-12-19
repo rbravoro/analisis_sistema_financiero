@@ -47,6 +47,7 @@ export function FondeoTab({ data, filters, isDark }: FondeoTabProps) {
     fontSize: 12,
   };
 
+  const ytdTag = `vs ${data.ytdBaseLabel}`;
   const { scopeKpis, focusKpis } = data;
 
   // Scope deposit mix percentages
@@ -58,19 +59,21 @@ export function FondeoTab({ data, filters, isDark }: FondeoTabProps) {
 
   // Funding mix chart: segments + focus entity at the top
   const fundingMixChartData = useMemo(() => {
+    const normalizeTriplet = (vista: number, ahorro: number, plazo: number) => {
+      const p = Number(plazo.toFixed(1));
+      const a = Number(ahorro.toFixed(1));
+      const v = vista + ahorro + plazo > 0 ? Number(Math.max(0, 100 - p - a).toFixed(1)) : 0;
+      return { Vista: v, Ahorro: a, Plazo: p };
+    };
     const items = data.segmentBreakdown.map((s) => ({
       name: s.tipo_institucion,
-      Vista: Number(s.vistaPct.toFixed(1)),
-      Ahorro: Number(s.ahorroPct.toFixed(1)),
-      Plazo: Number(s.plazoPct.toFixed(1)),
+      ...normalizeTriplet(s.vistaPct, s.ahorroPct, s.plazoPct),
       isFocus: false,
     }));
     if (focusKpis.present) {
       items.unshift({
         name: `★ ${focusKpis.empresa}`,
-        Vista: Number(focusKpis.vistaPct.toFixed(1)),
-        Ahorro: Number(focusKpis.ahorroPct.toFixed(1)),
-        Plazo: Number(focusKpis.plazoPct.toFixed(1)),
+        ...normalizeTriplet(focusKpis.vistaPct, focusKpis.ahorroPct, focusKpis.plazoPct),
         isFocus: true,
       });
     }
@@ -144,6 +147,22 @@ export function FondeoTab({ data, filters, isDark }: FondeoTabProps) {
       footerRender: (rows) => formatPEN(rows.reduce((s, r) => s + r.plazo, 0), { compact: true }),
     },
     {
+      key: 'depYtd',
+      label: `Dep. ${ytdTag}`,
+      align: 'right',
+      sortValue: (r) => r.depositosYtdPct,
+      render: (r) =>
+        r.depositosYtdPct === null ? (
+          <span className="text-[var(--cla-text-muted)]">N/D</span>
+        ) : (
+          <span className={`cla-badge ${r.depositosYtdPct >= 0 ? 'cla-badge-success' : 'cla-badge-danger'}`}>
+            {formatPercent(r.depositosYtdPct, 1, true)}
+          </span>
+        ),
+      csvValue: (r) => (r.depositosYtdPct !== null ? Number(r.depositosYtdPct.toFixed(2)) : ''),
+      footerRender: () => formatPercent(scopeKpis.depositosYtd, 1, true),
+    },
+    {
       key: 'plazoPct',
       label: '% Plazo',
       align: 'right',
@@ -212,6 +231,10 @@ export function FondeoTab({ data, filters, isDark }: FondeoTabProps) {
           label="Fondeo a Plazo (Alcance)"
           value={formatPercent(scopePlazoPct, 1)}
           sublabel={`Ahorro: ${formatPercent(scopeAhorroPct, 1)} · Vista: ${formatPercent(scopeVistaPct, 1)} | Foco Plazo: ${formatPercent(focusKpis.plazoPct, 1)}`}
+          yoyPct={scopeKpis.depositosYoy}
+          yoyLabel="Dep. YoY"
+          ytdPct={scopeKpis.depositosYtd}
+          ytdLabel={`Dep. ${ytdTag}`}
           accent="default"
           progressPct={scopePlazoPct}
           progressLabel="Peso Depósitos a Plazo"
@@ -223,6 +246,8 @@ export function FondeoTab({ data, filters, isDark }: FondeoTabProps) {
           sublabel={`${focusKpis.empresa}: ${formatPercent(focusKpis.dolarizacionCreditos, 2)} en ME`}
           deltaPp={scopeKpis.dolarizacionCreditosDeltaPp}
           deltaPpLabel="YoY"
+          ytdDeltaPp={scopeKpis.dolarizacionCreditosYtdDeltaPp}
+          ytdLabel={ytdTag}
           polarity="lower-is-better"
           accent="cyan"
         />
@@ -233,6 +258,8 @@ export function FondeoTab({ data, filters, isDark }: FondeoTabProps) {
           sublabel={`${focusKpis.empresa}: ${formatPercent(focusKpis.dolarizacionDepositos, 2)} en ME`}
           deltaPp={scopeKpis.dolarizacionDepositosDeltaPp}
           deltaPpLabel="YoY"
+          ytdDeltaPp={scopeKpis.dolarizacionDepositosYtdDeltaPp}
+          ytdLabel={ytdTag}
           polarity="lower-is-better"
           accent="green"
         />
@@ -243,6 +270,8 @@ export function FondeoTab({ data, filters, isDark }: FondeoTabProps) {
           sublabel={`${focusKpis.empresa}: ${formatPercent(focusKpis.ldr, 1)} (equilibrio ≈ 100%)`}
           deltaPp={scopeKpis.ldrDeltaPp}
           deltaPpLabel="YoY"
+          ytdDeltaPp={scopeKpis.ldrYtdDeltaPp}
+          ytdLabel={ytdTag}
           polarity="lower-is-better"
           accent="magenta"
         />
@@ -270,7 +299,9 @@ export function FondeoTab({ data, filters, isDark }: FondeoTabProps) {
                 <XAxis
                   type="number"
                   domain={[0, 100]}
-                  tickFormatter={(v) => `${v}%`}
+                  ticks={[0, 25, 50, 75, 100]}
+                  allowDataOverflow
+                  tickFormatter={(v) => `${Math.round(Number(v))}%`}
                   tick={{ fill: axisColor, fontSize: 12 }}
                   axisLine={false}
                   tickLine={false}
